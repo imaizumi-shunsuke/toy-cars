@@ -2,50 +2,84 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>くるまのみち 🚗</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
-html, body { width: 100%; height: 100%; overflow: hidden; background: #7EC8E3; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #7EC8E3;
+  font-family: 'Hiragino Maru Gothic Pro', 'BIZ UDPGothic', 'Noto Sans JP', 'Rounded Mplus 1c', sans-serif; }
 body { touch-action: none; user-select: none; -webkit-user-select: none; }
 canvas { display: block; }
+
+/* ── ヒント ─────────────────────────────── */
 #hint {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  text-align: center;
+  position: fixed; inset: 0;
+  display: flex; align-items: center; justify-content: center;
   pointer-events: none;
-  transition: opacity 1.2s ease;
+  transition: opacity .8s ease, transform .8s ease;
 }
-#hint .icon { font-size: 52px; display: block; margin-bottom: 10px; animation: bounce 1.6s infinite ease-in-out; }
-#hint .text {
-  font-family: 'Hiragino Maru Gothic Pro', 'BIZ UDPGothic', 'Noto Sans JP', sans-serif;
-  font-size: 20px;
-  color: rgba(50, 30, 10, 0.7);
-  background: rgba(255,255,255,0.75);
-  padding: 10px 22px;
-  border-radius: 22px;
-  line-height: 1.8;
+#hint.hide { opacity: 0; transform: scale(.92); }
+#hint .card {
+  background: rgba(255,255,255,0.82);
+  backdrop-filter: blur(4px);
+  padding: 26px 40px;
+  border-radius: 34px;
+  box-shadow: 0 10px 28px rgba(40,70,110,0.18), inset 0 0 0 3px rgba(255,255,255,0.6);
+  text-align: center;
+  animation: float 2.6s ease-in-out infinite;
 }
-@keyframes bounce {
-  0%, 100% { transform: translateY(0); }
-  50%       { transform: translateY(-10px); }
+#hint .emoji { font-size: 46px; line-height: 1; margin-bottom: 14px;
+  filter: drop-shadow(0 3px 4px rgba(0,0,0,0.12)); }
+#hint .big   { font-size: 27px; font-weight: 800; color: #46627E; letter-spacing: 1px; }
+#hint .sub   { font-size: 27px; font-weight: 800; color: #F2994A; letter-spacing: 1px; margin-top: 2px; }
+#hint .tip   { font-size: 14px; color: #7C93AB; margin-top: 12px; font-weight: 600; }
+@keyframes float {
+  0%,100% { transform: translateY(0); }
+  50%     { transform: translateY(-9px); }
 }
+
+/* ── けすボタン ─────────────────────────── */
+#clear {
+  position: fixed;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 7px;
+  padding: 13px 26px;
+  border: none; border-radius: 30px;
+  background: linear-gradient(180deg,#FFFFFF,#FFEFEF);
+  color: #E26464; font-weight: 800; font-size: 17px;
+  font-family: inherit; letter-spacing: .5px;
+  box-shadow: 0 6px 16px rgba(200,80,80,0.28), inset 0 0 0 2px rgba(255,255,255,0.7);
+  cursor: pointer;
+  opacity: 0; pointer-events: none;
+  transition: opacity .35s ease, transform .12s ease;
+}
+#clear.show { opacity: 1; pointer-events: auto; }
+#clear:active { transform: translateX(-50%) scale(.93); }
+#clear .ic { font-size: 19px; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+
 <div id="hint">
-  <span class="icon">✏️</span>
-  <span class="text">指でなぞって<br>道を描こう！</span>
+  <div class="card">
+    <div class="emoji">🚗💨</div>
+    <div class="big">ゆびで なぞって</div>
+    <div class="sub">みちを つくろう</div>
+    <div class="tip">わっかに すると ぐるぐる まわるよ</div>
+  </div>
 </div>
+
+<button id="clear"><span class="ic">🧹</span>みちを ぜんぶ けす</button>
+
 <script>
 'use strict';
 
 const canvas = document.getElementById('c');
 const ctx    = canvas.getContext('2d');
 const hint   = document.getElementById('hint');
+const clearBtn = document.getElementById('clear');
 
 let W, H;
 function resize() {
@@ -56,8 +90,20 @@ resize();
 window.addEventListener('resize', resize);
 
 // ─────────────────────────────────────────────
-// UTILS
+// CONSTANTS
 // ─────────────────────────────────────────────
+const ROAD_W   = 54;
+const MIN_DIST = 5;     // 入力点の最小間隔
+const RESAMPLE = 12;    // ネットワーク構築前の再サンプリング間隔
+const SNAP     = 16;    // ノード結合距離（交差点・分岐の判定）
+const JUNCTION = 22;    // 道の端を既存の道に吸着させる距離
+const CLOSE    = 32;    // ループ閉じ判定距離
+
+// ─────────────────────────────────────────────
+// GEOMETRY UTILS
+// ─────────────────────────────────────────────
+function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
 function rr(x, y, w, h, r) {
   r = Math.min(Math.abs(r), Math.abs(w) / 2, Math.abs(h) / 2);
   ctx.beginPath();
@@ -82,14 +128,57 @@ function wheel(x, y, r) {
   ctx.beginPath(); ctx.arc(x, y, r * 0.25, 0, Math.PI * 2); ctx.fill();
 }
 
+// 線分交差。p1p2 と p3p4 が交わるなら {t,u,x,y} (t:p1p2上, u:p3p4上, 0..1) を返す
+function segInt(p1, p2, p3, p4) {
+  const rx = p2.x - p1.x, ry = p2.y - p1.y;
+  const sx = p4.x - p3.x, sy = p4.y - p3.y;
+  const denom = rx * sy - ry * sx;
+  if (Math.abs(denom) < 1e-9) return null;
+  const qpx = p3.x - p1.x, qpy = p3.y - p1.y;
+  const t = (qpx * sy - qpy * sx) / denom;
+  const u = (qpx * ry - qpy * rx) / denom;
+  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+  return { t, u, x: p1.x + t * rx, y: p1.y + t * ry };
+}
+
+function resample(pts, spacing) {
+  if (pts.length < 2) return pts.slice();
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    if (dist(pts[i], out[out.length - 1]) >= spacing) out.push(pts[i]);
+  }
+  const last = pts[pts.length - 1];
+  if (dist(last, out[out.length - 1]) > 0.5) out.push(last);
+  return out;
+}
+
+function dedupePoly(p) {
+  const o = [p[0]];
+  for (let i = 1; i < p.length; i++) {
+    if (dist(p[i], o[o.length - 1]) > 0.5) o.push(p[i]);
+  }
+  return o;
+}
+
+function pointAt(poly, s) {
+  const p0 = poly[s.seg], p1 = poly[s.seg + 1];
+  return { x: p0.x + (p1.x - p0.x) * s.t, y: p0.y + (p1.y - p0.y) * s.t };
+}
+function subPoly(poly, s0, s1) {
+  const out = [pointAt(poly, s0)];
+  for (let k = s0.seg + 1; k <= s1.seg; k++) out.push(poly[k]);
+  out.push(pointAt(poly, s1));
+  return out;
+}
+
 // ─────────────────────────────────────────────
 // BACKGROUND
 // ─────────────────────────────────────────────
 const clouds = Array.from({ length: 6 }, (_, i) => ({
-  x:     (i / 6) * 1600 - 100,
-  y:     20 + Math.random() * 110,
-  w:     75 + Math.random() * 65,
-  h:     32 + Math.random() * 24,
+  x: (i / 6) * 1600 - 100,
+  y: 20 + Math.random() * 110,
+  w: 75 + Math.random() * 65,
+  h: 32 + Math.random() * 24,
   speed: 0.12 + Math.random() * 0.22,
 }));
 
@@ -103,19 +192,16 @@ function drawCloud(x, y, w, h) {
 }
 
 function drawBackground() {
-  // Sky
   const sky = ctx.createLinearGradient(0, 0, 0, H * 0.72);
   sky.addColorStop(0, '#7EC8E3');
   sky.addColorStop(1, '#C8E9F6');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
 
-  // Sun
   ctx.fillStyle = '#FFE066';
   ctx.beginPath(); ctx.arc(W - 75, 72, 38, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#FFF3A0';
   ctx.beginPath(); ctx.arc(W - 84, 62, 17, 0, Math.PI * 2); ctx.fill();
-  // rays
   ctx.strokeStyle = 'rgba(255,220,40,0.45)';
   ctx.lineWidth = 3;
   for (let i = 0; i < 8; i++) {
@@ -126,19 +212,15 @@ function drawBackground() {
     ctx.stroke();
   }
 
-  // Ground
   const grd = ctx.createLinearGradient(0, H * 0.68, 0, H);
   grd.addColorStop(0,   '#72C15A');
   grd.addColorStop(0.3, '#5DAF45');
   grd.addColorStop(1,   '#4D9638');
   ctx.fillStyle = grd;
   ctx.fillRect(0, H * 0.68, W, H * 0.32);
-
-  // Ground edge stripe
   ctx.fillStyle = '#4EA83A';
   ctx.fillRect(0, H * 0.68, W, 5);
 
-  // Clouds
   ctx.fillStyle = 'rgba(255,255,255,0.90)';
   for (const c of clouds) {
     drawCloud(c.x, c.y, c.w, c.h);
@@ -148,195 +230,287 @@ function drawBackground() {
 }
 
 // ─────────────────────────────────────────────
-// ROAD
+// ROAD NETWORK (graph)
 // ─────────────────────────────────────────────
-const ROAD_W   = 54;
-const MIN_DIST = 7;
-const roads    = [];
-let activeRoad = null;
-let isDrawing  = false;
-let hintShown  = true;
+// strokes : 描いた生のポリライン群
+// net     : { nodes:[{x,y,edges:[edgeId]}], edges:[{id,a,b,pts,cum,len}] }
+let strokes = [];
+let net = { nodes: [], edges: [] };
 
-class Road {
-  constructor() {
-    this.pts      = [];
-    this.cumLen   = [0];
-    this.total    = 0;
-    this.vehicles = [];
-    this.spawnT   = 600;
-    this.spawnInterval = 2200 + Math.random() * 1800;
-    this.createdAt = Date.now();
+let activePts = [];
+let isDrawing = false;
+
+function edgePosAt(e, d) {
+  d = Math.max(0, Math.min(d, e.len));
+  let lo = 0, hi = e.cum.length - 2;
+  while (lo < hi) {
+    const m = (lo + hi + 1) >> 1;
+    if (e.cum[m] <= d) lo = m; else hi = m - 1;
   }
+  const seg = Math.min(lo, e.pts.length - 2);
+  const d0 = e.cum[seg], d1 = e.cum[seg + 1];
+  const a = d1 > d0 ? (d - d0) / (d1 - d0) : 0;
+  const p0 = e.pts[seg], p1 = e.pts[seg + 1];
+  return {
+    x: p0.x + (p1.x - p0.x) * a,
+    y: p0.y + (p1.y - p0.y) * a,
+    angle: Math.atan2(p1.y - p0.y, p1.x - p0.x),
+  };
+}
 
-  push(x, y) {
-    if (this.pts.length > 0) {
-      const p = this.pts[this.pts.length - 1];
-      const d = Math.hypot(x - p.x, y - p.y);
-      if (d < MIN_DIST) return;
-      this.total += d;
+function nearestOnEdge(e, x, y) {
+  let best = Infinity, bd = 0, btx = 1, bty = 0, acc = 0;
+  for (let i = 0; i < e.pts.length - 1; i++) {
+    const a = e.pts[i], b = e.pts[i + 1];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const L2 = dx * dx + dy * dy || 1e-6;
+    let t = ((x - a.x) * dx + (y - a.y) * dy) / L2;
+    t = Math.max(0, Math.min(1, t));
+    const px = a.x + dx * t, py = a.y + dy * t;
+    const d = Math.hypot(px - x, py - y);
+    const L = Math.sqrt(L2);
+    if (d < best) { best = d; bd = acc + L * t; btx = dx / L; bty = dy / L; }
+    acc += L;
+  }
+  return { dist: best, distFromA: bd, tx: btx, ty: bty };
+}
+
+function makeEdge(rawPts) {
+  const pts = dedupePoly(rawPts);
+  if (pts.length < 2) return null;
+  const cum = [0]; let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    total += dist(pts[i], pts[i - 1]);
+    cum.push(total);
+  }
+  if (total < 1) return null;
+  return { pts, cum, len: total };
+}
+
+// 端点を他の道の上へ吸着（T字・分岐用）
+function snapEndpoint(poly, idx, polys, self) {
+  const pt = poly[idx];
+  let best = null;
+  for (let j = 0; j < polys.length; j++) {
+    if (j === self) continue;
+    const pj = polys[j];
+    for (let i = 0; i < pj.length - 1; i++) {
+      const a = pj[i], b = pj[i + 1];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const L2 = dx * dx + dy * dy || 1e-6;
+      let t = ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / L2;
+      t = Math.max(0, Math.min(1, t));
+      const px = a.x + dx * t, py = a.y + dy * t;
+      const d = Math.hypot(px - pt.x, py - pt.y);
+      if (!best || d < best.d) best = { d, px, py };
     }
-    this.pts.push({ x, y });
-    this.cumLen.push(this.total);
+  }
+  if (best && best.d < JUNCTION) poly[idx] = { x: best.px, y: best.py };
+}
+
+function rebuild() {
+  // 1. 既存車両のワールド座標を記録（再アンカー用）
+  for (const v of vehicles) {
+    if (v.edge) { const ps = v.pose(); v._wx = ps.x; v._wy = ps.y; v._wa = ps.angle; }
   }
 
-  posAt(t) {
-    const pts = this.pts;
-    if (pts.length < 2) return null;
-    t = Math.max(0, Math.min(t, this.total));
+  // 2. ポリライン準備（再サンプリング）
+  let polys = strokes.map(s => resample(s, RESAMPLE)).filter(p => p.length >= 2);
 
-    let lo = 0, hi = this.cumLen.length - 2;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (this.cumLen[mid] <= t) lo = mid;
-      else hi = mid - 1;
+  // 3. ループ閉じ：端どうしが近ければ閉じる
+  for (const p of polys) {
+    if (p.length > 2 && dist(p[0], p[p.length - 1]) < CLOSE) {
+      p.push({ x: p[0].x, y: p[0].y });
     }
-    const seg = Math.min(lo, pts.length - 2);
-    const d0  = this.cumLen[seg];
-    const d1  = this.cumLen[seg + 1];
-    const α   = d1 > d0 ? (t - d0) / (d1 - d0) : 0;
-    const p0  = pts[seg];
-    const p1  = pts[seg + 1];
-    return {
-      x:     p0.x + (p1.x - p0.x) * α,
-      y:     p0.y + (p1.y - p0.y) * α,
-      angle: Math.atan2(p1.y - p0.y, p1.x - p0.x),
-    };
   }
 
-  draw() {
-    const pts = this.pts;
-    if (pts.length < 2) return;
+  // 4. 端点を他の道へ吸着（分岐）
+  for (let i = 0; i < polys.length; i++) {
+    snapEndpoint(polys[i], 0, polys, i);
+    snapEndpoint(polys[i], polys[i].length - 1, polys, i);
+  }
 
-    ctx.save();
-    ctx.lineCap  = 'round';
-    ctx.lineJoin = 'round';
-
-    // shadow
-    ctx.strokeStyle = 'rgba(0,0,0,0.20)';
-    ctx.lineWidth   = ROAD_W + 7;
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y + 5);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y + 5);
-    ctx.stroke();
-
-    // asphalt base
-    ctx.strokeStyle = '#3D3D3D';
-    ctx.lineWidth   = ROAD_W;
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.stroke();
-
-    // lighter surface
-    ctx.strokeStyle = '#555555';
-    ctx.lineWidth   = ROAD_W - 8;
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.stroke();
-
-    // center dash
-    ctx.strokeStyle = '#FFD740';
-    ctx.lineWidth   = 2.5;
-    ctx.setLineDash([18, 12]);
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // drawing cursor (glow at end while being drawn)
-    if (isDrawing && this === activeRoad && pts.length >= 1) {
-      const last = pts[pts.length - 1];
-      const grad = ctx.createRadialGradient(last.x, last.y, 0, last.x, last.y, 22);
-      grad.addColorStop(0,   'rgba(255,255,200,0.7)');
-      grad.addColorStop(0.5, 'rgba(255,220,100,0.3)');
-      grad.addColorStop(1,   'rgba(255,200,50,0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(last.x, last.y, 22, 0, Math.PI * 2);
-      ctx.fill();
+  // 5. 分割点の収集（端点 + 自己交差 + 他線交差）
+  const splits = polys.map(p => [{ seg: 0, t: 0 }, { seg: p.length - 2, t: 1 }]);
+  for (let i = 0; i < polys.length; i++) {
+    const pi = polys[i];
+    // 自己交差
+    for (let a = 0; a < pi.length - 1; a++) {
+      for (let b = a + 2; b < pi.length - 1; b++) {
+        const h = segInt(pi[a], pi[a + 1], pi[b], pi[b + 1]);
+        if (h) { splits[i].push({ seg: a, t: h.t }); splits[i].push({ seg: b, t: h.u }); }
+      }
     }
-
-    ctx.restore();
-  }
-
-  update(dt) {
-    this.spawnT -= dt;
-    if (this.spawnT <= 0 && this.pts.length >= 3 && this.total > 80) {
-      this.spawnT = this.spawnInterval;
-      this.spawnInterval = 1800 + Math.random() * 2000;
-      this._spawn();
+    // 他線交差
+    for (let j = 0; j < polys.length; j++) {
+      if (j === i) continue;
+      const pj = polys[j];
+      for (let a = 0; a < pi.length - 1; a++) {
+        for (let b = 0; b < pj.length - 1; b++) {
+          const h = segInt(pi[a], pi[a + 1], pj[b], pj[b + 1]);
+          if (h) splits[i].push({ seg: a, t: h.t });
+        }
+      }
     }
-    for (const v of this.vehicles) v.update(dt);
-    this.vehicles = this.vehicles.filter(v => v.alive);
   }
 
-  _spawn() {
-    if (this.vehicles.length >= 7) return;
-    const TYPES = [
-      'sedan','sedan','sedan','sedan','sedan',
-      'bus','truck','truck',
-      'ambulance','police','fire',
-      'taxi','taxi',
-      'bike','bike','bike',
-    ];
-    const type = TYPES[Math.floor(Math.random() * TYPES.length)];
-    this.vehicles.push(new Vehicle(this, type));
+  // 6. グラフ構築
+  net = { nodes: [], edges: [] };
+  function getNode(x, y) {
+    for (let i = 0; i < net.nodes.length; i++) {
+      if (Math.hypot(net.nodes[i].x - x, net.nodes[i].y - y) < SNAP) return i;
+    }
+    net.nodes.push({ x, y, edges: [] });
+    return net.nodes.length - 1;
+  }
+
+  for (let i = 0; i < polys.length; i++) {
+    const list = splits[i].map(s => ({ key: s.seg + s.t, s }));
+    list.sort((p, q) => p.key - q.key);
+    const uniq = [];
+    for (const it of list) {
+      if (!uniq.length || it.key - uniq[uniq.length - 1].key > 1e-4) uniq.push(it);
+    }
+    for (let k = 0; k < uniq.length - 1; k++) {
+      const e = makeEdge(subPoly(polys[i], uniq[k].s, uniq[k + 1].s));
+      if (!e) continue;
+      const na = getNode(e.pts[0].x, e.pts[0].y);
+      const nb = getNode(e.pts[e.pts.length - 1].x, e.pts[e.pts.length - 1].y);
+      if (na === nb && e.len < 40) continue; // 退化した極小エッジは捨てる
+      const id = net.edges.length;
+      e.id = id; e.a = na; e.b = nb;
+      net.edges.push(e);
+      net.nodes[na].edges.push(id);
+      net.nodes[nb].edges.push(id); // na===nb の閉ループはここで2回入り、再選択され続ける
+    }
+  }
+
+  // 7. 車両を新ネットワークへ再アンカー
+  for (let k = vehicles.length - 1; k >= 0; k--) {
+    const v = vehicles[k];
+    if (!net.edges.length) { vehicles.length = 0; break; }
+    if (v._wx == null) { v.placeRandom(); continue; }
+    let best = null;
+    for (const e of net.edges) {
+      const r = nearestOnEdge(e, v._wx, v._wy);
+      if (!best || r.dist < best.r.dist) best = { r, e };
+    }
+    if (!best) { vehicles.splice(k, 1); continue; }
+    v.edge = best.e;
+    v.pos = best.r.distFromA;
+    const dot = Math.cos(v._wa) * best.r.tx + Math.sin(v._wa) * best.r.ty;
+    v.dir = dot >= 0 ? 1 : -1;
   }
 }
 
 // ─────────────────────────────────────────────
-// VEHICLE SPECS
+// VEHICLES
 // ─────────────────────────────────────────────
 const SPECS = {
-  sedan:     { w: 60, h: 28, spd: [90,  175] },
-  bus:       { w: 90, h: 38, spd: [58,  96]  },
-  truck:     { w: 82, h: 30, spd: [70,  120] },
-  ambulance: { w: 62, h: 30, spd: [150, 230] },
-  police:    { w: 60, h: 28, spd: [120, 210] },
-  fire:      { w: 88, h: 34, spd: [105, 175] },
-  taxi:      { w: 60, h: 28, spd: [115, 180] },
-  bike:      { w: 36, h: 24, spd: [150, 275] },
+  sedan:     { spd: [90,  175] },
+  bus:       { spd: [58,  96]  },
+  truck:     { spd: [70,  120] },
+  ambulance: { spd: [150, 230] },
+  police:    { spd: [120, 210] },
+  fire:      { spd: [105, 175] },
+  taxi:      { spd: [115, 180] },
+  bike:      { spd: [150, 275] },
 };
 const SEDAN_COLORS = ['#FF6B6B','#FF8E53','#4FC3C3','#45B7D1','#66BB6A','#AB9FF2','#F06292','#FFB74D'];
+const TYPES = [
+  'sedan','sedan','sedan','sedan','sedan',
+  'bus','truck','truck',
+  'ambulance','police','fire',
+  'taxi','taxi',
+  'bike','bike','bike',
+];
+function pickType() { return TYPES[(Math.random() * TYPES.length) | 0]; }
+
+const vehicles = [];
 
 class Vehicle {
-  constructor(road, type) {
-    this.road  = road;
-    this.type  = type;
-    const s    = SPECS[type];
-    this.w     = s.w; this.h = s.h;
+  constructor(type) {
+    this.type = type;
+    const s = SPECS[type];
     this.speed = s.spd[0] + Math.random() * (s.spd[1] - s.spd[0]);
-    this.t     = 0;
-    this.alive = true;
-    this.fadeIn  = 0;
-    this.fadeOut = 1;
-
-    if (type === 'sedan')       this.color = SEDAN_COLORS[Math.floor(Math.random() * SEDAN_COLORS.length)];
+    this.edge = null; this.pos = 0; this.dir = 1;
+    this.fade = 0;
+    this.x = 0; this.y = 0; this.angle = 0;
+    if (type === 'sedan')       this.color = SEDAN_COLORS[(Math.random() * SEDAN_COLORS.length) | 0];
     else if (type === 'truck')  this.color = Math.random() < 0.5 ? '#78909C' : '#EF6C00';
     else if (type === 'bike')   this.color = Math.random() < 0.5 ? '#7B1FA2' : '#1565C0';
     else                        this.color = null;
   }
 
-  update(dt) {
-    this.t      += this.speed * dt / 1000;
-    this.fadeIn  = Math.min(1, this.fadeIn  + dt / 180);
-    if (this.t > this.road.total) {
-      this.fadeOut -= dt / 280;
-      if (this.fadeOut <= 0) this.alive = false;
+  placeRandom() {
+    if (!net.edges.length) return;
+    const e = net.edges[(Math.random() * net.edges.length) | 0];
+    this.edge = e;
+    this.pos  = Math.random() * e.len;
+    this.dir  = Math.random() < 0.5 ? 1 : -1;
+  }
+
+  pose() {
+    const p = edgePosAt(this.edge, this.pos);
+    let a = p.angle;
+    if (this.dir < 0) a += Math.PI;
+    return { x: p.x, y: p.y, angle: a };
+  }
+
+  _enter(nodeIdx, leftover) {
+    const node = net.nodes[nodeIdx];
+    let choices = node.edges;
+    if (choices.length > 1) {
+      const filtered = choices.filter(id => id !== this.edge.id);
+      if (filtered.length) choices = filtered;
     }
+    const id = choices[(Math.random() * choices.length) | 0];
+    const ne = net.edges[id];
+    this.edge = ne;
+    if (ne.a === nodeIdx) { this.dir = 1;  this.pos = leftover; }
+    else                  { this.dir = -1; this.pos = ne.len - leftover; }
+    if (this.pos > ne.len) this.pos = ne.len;
+    if (this.pos < 0)      this.pos = 0;
+  }
+
+  update(dt) {
+    if (!this.edge) return;
+    this.fade = Math.min(1, this.fade + dt / 200);
+    this.pos += this.dir * this.speed * dt / 1000;
+    let guard = 0;
+    while (guard++ < 10) {
+      if (this.pos > this.edge.len)      this._enter(this.edge.b, this.pos - this.edge.len);
+      else if (this.pos < 0)             this._enter(this.edge.a, -this.pos);
+      else break;
+    }
+    const ps = this.pose();
+    this.x = ps.x; this.y = ps.y; this.angle = ps.angle;
+    this._wx = ps.x; this._wy = ps.y; this._wa = ps.angle;
   }
 
   draw() {
-    const pos = this.road.posAt(this.t);
-    if (!pos) return;
+    if (!this.edge) return;
     ctx.save();
-    ctx.globalAlpha = Math.min(this.fadeIn, this.fadeOut);
-    ctx.translate(pos.x, pos.y);
-    ctx.rotate(pos.angle);
+    ctx.globalAlpha = this.fade;
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
     drawVehicle(this.type, this.color);
     ctx.restore();
+  }
+}
+
+let spawnTimer = 0;
+function manageSpawns(dt) {
+  if (!net.edges.length) return;
+  let total = 0;
+  for (const e of net.edges) total += e.len;
+  const target = Math.max(1, Math.min(36, Math.round(total / 210)));
+  spawnTimer -= dt;
+  if (spawnTimer <= 0 && vehicles.length < target) {
+    spawnTimer = 420 + Math.random() * 680;
+    const v = new Vehicle(pickType());
+    v.placeRandom();
+    if (v.edge) vehicles.push(v);
   }
 }
 
@@ -356,291 +530,265 @@ function drawVehicle(type, color) {
   }
 }
 
-/* ── SEDAN ─────────────────────────────────── */
 function _sedan(col) {
   const bw = 30, bh = 11, rh = 13;
-
-  // body
   ctx.fillStyle = col;
   rr(-bw, -bh, bw*2, bh*2, 7); ctx.fill();
-  // roof
   rr(-bw+11, -bh-rh, bw*2-20, rh+4, 7); ctx.fill();
-  // body highlight
   ctx.fillStyle = 'rgba(255,255,255,0.28)';
   rr(-bw+2, -bh+2, bw*2-4, 5, 3); ctx.fill();
-  // rear window
   ctx.fillStyle = '#B8DFF0';
   rr(-bw+13, -bh-rh+4, 12, rh-2, 3); ctx.fill();
-  // front window
   rr(bw-24, -bh-rh+4, 13, rh-2, 3); ctx.fill();
-  // headlight
   ctx.fillStyle = '#FFFDE7';
   rr(bw-5, -5, 4, 8, 2); ctx.fill();
   ctx.fillStyle = '#FFCA28';
   rr(bw-5, -2, 4, 4, 1); ctx.fill();
-  // taillight
   ctx.fillStyle = '#EF5350';
   rr(-bw, -4, 4, 7, 2); ctx.fill();
-  // wheels
   wheel(-bw+13, bh-1, 9);
   wheel( bw-13, bh-1, 9);
 }
 
-/* ── BUS ───────────────────────────────────── */
 function _bus() {
   const bw=45, bh=17;
-
   ctx.fillStyle = '#FFD740';
   rr(-bw,-bh,bw*2,bh*2,9); ctx.fill();
-  // roof stripe
   ctx.fillStyle = '#FFA000';
-  rr(-bw,-bh,bw*2,9,[9,9,0,0]); ctx.fill();
-  // front section
-  ctx.fillStyle = '#FFA000';
-  rr(bw-12,-bh,12,bh*2,[0,9,9,0]); ctx.fill();
-  // front window
+  rr(-bw,-bh,bw*2,9,9); ctx.fill();
+  rr(bw-12,-bh,12,bh*2,9); ctx.fill();
   ctx.fillStyle = '#B8DFF0';
   rr(bw-11,-bh+5,9,bh*2-10,2); ctx.fill();
-  // side windows
   ctx.fillStyle = '#B8DFF0';
-  for (let i=-2; i<=1; i++) {
-    rr(i*18-6, -bh+11, 13, bh-5, 2); ctx.fill();
-  }
-  // body highlight
+  for (let i=-2; i<=1; i++) { rr(i*18-6, -bh+11, 13, bh-5, 2); ctx.fill(); }
   ctx.fillStyle = 'rgba(255,255,255,0.22)';
   rr(-bw+2,-bh+2,bw*2-4,6,3); ctx.fill();
-  // headlight
   ctx.fillStyle = '#FFFDE7';
   rr(bw-5,-5,4,8,2); ctx.fill();
-  // taillight
   ctx.fillStyle = '#EF5350';
   rr(-bw,-5,4,10,2); ctx.fill();
-  wheels_pair(-bw+14, bw-14, bh, 11);
+  wheel(-bw+14, bh-1, 11);
+  wheel( bw-14, bh-1, 11);
 }
 
-/* ── TRUCK ─────────────────────────────────── */
 function _truck(col) {
-  // cargo box
   ctx.fillStyle = '#B0BEC5';
   rr(-41,-13,58,26,5); ctx.fill();
-  // cargo top stripe
   ctx.fillStyle = '#90A4AE';
-  rr(-41,-13,58,8,[5,5,0,0]); ctx.fill();
-  // cargo lines
+  rr(-41,-13,58,8,5); ctx.fill();
   ctx.strokeStyle = '#9EACB3'; ctx.lineWidth=1;
-  for (let x=-28; x<12; x+=14) {
-    ctx.beginPath(); ctx.moveTo(x,-13); ctx.lineTo(x,13); ctx.stroke();
-  }
-  // cab
+  for (let x=-28; x<12; x+=14) { ctx.beginPath(); ctx.moveTo(x,-13); ctx.lineTo(x,13); ctx.stroke(); }
   ctx.fillStyle = col || '#78909C';
   rr(16,-14,27,28,7); ctx.fill();
-  // cab highlight
   ctx.fillStyle = 'rgba(255,255,255,0.22)';
   rr(17,-13,25,6,3); ctx.fill();
-  // windshield
   ctx.fillStyle = '#B8DFF0';
   rr(22,-12,16,13,3); ctx.fill();
-  // headlight
   ctx.fillStyle = '#FFFDE7';
   rr(41,-5,4,9,2); ctx.fill();
   ctx.fillStyle = '#FFCA28';
   rr(41,-2,4,4,1); ctx.fill();
-  // taillight
   ctx.fillStyle = '#EF5350';
   rr(-41,-4,4,8,2); ctx.fill();
-  // wheels
-  wheel(-28, 13, 9);
-  wheel(-10, 13, 9);
-  wheel( 28, 13, 9);
+  wheel(-28, 13, 9); wheel(-10, 13, 9); wheel(28, 13, 9);
 }
 
-/* ── AMBULANCE ─────────────────────────────── */
 function _ambulance() {
   const bw=31, bh=13;
-  // body
   ctx.fillStyle = '#FAFAFA';
   rr(-bw,-bh,bw*2,bh*2,7); ctx.fill();
-  // red cross
   ctx.fillStyle = '#E53935';
   rr(-6,-bh+4,12,bh*2-8,2); ctx.fill();
   rr(-11,-bh+9,22,7,2); ctx.fill();
-  // stripe
   ctx.fillStyle = 'rgba(229,57,53,0.18)';
   rr(-bw,-3,bw*2,6,0); ctx.fill();
-  // siren bar
   ctx.fillStyle = '#E53935';
   rr(-12,-bh-9,24,8,4); ctx.fill();
   ctx.fillStyle = '#FF5252';
   ctx.beginPath(); ctx.arc(-5,-bh-5,3.5,0,Math.PI*2); ctx.fill();
   ctx.fillStyle = '#448AFF';
   ctx.beginPath(); ctx.arc( 5,-bh-5,3.5,0,Math.PI*2); ctx.fill();
-  // window
   ctx.fillStyle = '#B8DFF0';
   rr(bw-19,-bh+4,14,bh-4,3); ctx.fill();
-  // headlight
   ctx.fillStyle = '#FFFDE7';
   rr(bw-5,-5,4,8,2); ctx.fill();
-  // taillight
   ctx.fillStyle = '#EF5350';
   rr(-bw,-4,4,7,2); ctx.fill();
-  wheels_pair(-bw+12, bw-12, bh, 9);
+  wheel(-bw+12, bh-1, 9); wheel(bw-12, bh-1, 9);
 }
 
-/* ── POLICE ────────────────────────────────── */
 function _police() {
   const bw=30, bh=11, rh=12;
-  // body lower (white)
   ctx.fillStyle = '#ECEFF1';
   rr(-bw,-bh,bw*2,bh*2,7); ctx.fill();
-  // body upper (dark)
   ctx.fillStyle = '#263238';
-  rr(-bw,-bh,bw*2,bh,[7,7,0,0]); ctx.fill();
-  // roof
-  rr(-bw+10,-bh-rh,bw*2-19,rh+3,[5,5,0,0]); ctx.fill();
-  // light bar
+  rr(-bw,-bh,bw*2,bh,7); ctx.fill();
+  rr(-bw+10,-bh-rh,bw*2-19,rh+3,5); ctx.fill();
   ctx.fillStyle = '#1565C0';
   rr(-bw+11,-bh-rh-7,15,6,3); ctx.fill();
   ctx.fillStyle = '#B71C1C';
   rr(bw-25,-bh-rh-7,14,6,3); ctx.fill();
-  // light glow dots
   ctx.fillStyle = '#82B1FF';
   ctx.beginPath(); ctx.arc(-bw+18,-bh-rh-4,2.5,0,Math.PI*2); ctx.fill();
   ctx.fillStyle = '#FF5252';
   ctx.beginPath(); ctx.arc(bw-18,-bh-rh-4,2.5,0,Math.PI*2); ctx.fill();
-  // windows
   ctx.fillStyle = '#B8DFF0';
   rr(bw-22,-bh-rh+3,12,rh-2,2); ctx.fill();
   rr(-bw+10,-bh-rh+3,10,rh-2,2); ctx.fill();
-  // black/white stripe
   ctx.fillStyle = '#263238';
   for (let i=-3; i<=3; i+=2) { rr(i*6-3,-bh,6,bh,0); ctx.fill(); }
-  // headlight
   ctx.fillStyle = '#FFFDE7';
   rr(bw-5,-5,4,8,2); ctx.fill();
   ctx.fillStyle = '#FFCA28';
   rr(bw-5,-2,4,4,1); ctx.fill();
-  // taillight
   ctx.fillStyle = '#EF5350';
   rr(-bw,-4,4,7,2); ctx.fill();
-  wheels_pair(-bw+13, bw-13, bh, 9);
+  wheel(-bw+13, bh-1, 9); wheel(bw-13, bh-1, 9);
 }
 
-/* ── FIRE TRUCK ────────────────────────────── */
 function _fire() {
   const bw=44, bh=15;
-  // body
   ctx.fillStyle = '#E53935';
   rr(-bw,-bh,bw*2,bh*2,8); ctx.fill();
-  // cab section
   ctx.fillStyle = '#C62828';
-  rr(bw-30,-bh,30,bh*2,[0,8,8,0]); ctx.fill();
-  // cab highlight
+  rr(bw-30,-bh,30,bh*2,8); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.18)';
   rr(bw-29,-bh+2,28,6,3); ctx.fill();
-  // ladder rack
   ctx.fillStyle = '#E0E0E0';
   rr(-bw+4,-bh-11,bw*2-9,9,3); ctx.fill();
-  // ladder rungs
   ctx.fillStyle = '#BDBDBD';
-  for (let x=-bw+10; x<bw-7; x+=13) {
-    rr(x,-bh-10,5,7,1); ctx.fill();
-  }
-  // equipment panel
+  for (let x=-bw+10; x<bw-7; x+=13) { rr(x,-bh-10,5,7,1); ctx.fill(); }
   ctx.fillStyle = '#B71C1C';
   rr(-bw+4,-8,18,14,3); ctx.fill();
   ctx.fillStyle = '#EF9A9A';
   rr(-bw+6,-6,14,10,2); ctx.fill();
-  // windshield
   ctx.fillStyle = '#B8DFF0';
   rr(bw-27,-bh+5,16,bh-4,3); ctx.fill();
-  // siren
   ctx.fillStyle = '#F57F17';
   rr(bw-28,-bh-11,18,9,4); ctx.fill();
   ctx.fillStyle = '#FFD740';
   ctx.beginPath(); ctx.arc(bw-20,-bh-7,3,0,Math.PI*2); ctx.fill();
-  // headlight
   ctx.fillStyle = '#FFFDE7';
   rr(bw-5,-7,4,12,2); ctx.fill();
   ctx.fillStyle = '#FFCA28';
   rr(bw-5,-3,4,5,1); ctx.fill();
-  // taillight
   ctx.fillStyle = '#EF5350';
   rr(-bw,-5,4,10,2); ctx.fill();
-  // wheels
-  wheel(-bw+14, bh, 10);
-  wheel( bw-18, bh, 10);
-  wheel( bw- 4, bh, 10);
+  wheel(-bw+14, bh, 10); wheel(bw-18, bh, 10); wheel(bw-4, bh, 10);
 }
 
-/* ── TAXI ──────────────────────────────────── */
 function _taxi() {
   const bw=30, bh=11, rh=13;
   ctx.fillStyle = '#FFD600';
   rr(-bw,-bh,bw*2,bh*2,7); ctx.fill();
   rr(-bw+11,-bh-rh,bw*2-20,rh+4,7); ctx.fill();
-  // highlight
   ctx.fillStyle = 'rgba(255,255,255,0.28)';
   rr(-bw+2,-bh+2,bw*2-4,5,3); ctx.fill();
-  // sign
   ctx.fillStyle = '#212121';
   rr(-11,-bh-rh-7,22,9,4); ctx.fill();
   ctx.fillStyle = '#FFD600';
   ctx.font = 'bold 7px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
   ctx.fillText('TAXI', 0, -bh-rh-3);
-  // checker stripe
   ctx.fillStyle = '#212121';
-  for (let i=-3; i<=3; i++) {
-    if (Math.abs(i)%2===0) { rr(i*8-4, bh-6, 8, 6, 0); ctx.fill(); }
-  }
-  // windows
+  for (let i=-3; i<=3; i++) { if (Math.abs(i)%2===0) { rr(i*8-4, bh-6, 8, 6, 0); ctx.fill(); } }
   ctx.fillStyle = '#B8DFF0';
   rr(bw-22,-bh-rh+4,13,rh-2,3); ctx.fill();
   rr(-bw+12,-bh-rh+4,11,rh-2,3); ctx.fill();
-  // headlight
   ctx.fillStyle = '#FFFDE7';
   rr(bw-5,-5,4,8,2); ctx.fill();
   ctx.fillStyle = '#FFCA28';
   rr(bw-5,-2,4,4,1); ctx.fill();
-  // taillight
   ctx.fillStyle = '#EF5350';
   rr(-bw,-4,4,7,2); ctx.fill();
-  wheels_pair(-bw+13, bw-13, bh, 9);
+  wheel(-bw+13, bh-1, 9); wheel(bw-13, bh-1, 9);
 }
 
-/* ── BIKE ──────────────────────────────────── */
 function _bike(col) {
-  // wheels
-  wheel(-12, 9, 10);
-  wheel( 12, 9, 10);
-  // frame
+  wheel(-12, 9, 10); wheel(12, 9, 10);
   ctx.strokeStyle = col; ctx.lineWidth=4; ctx.lineCap='round';
   ctx.beginPath(); ctx.moveTo(-12,9); ctx.lineTo(2,-2); ctx.lineTo(12,9); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(2,-2); ctx.lineTo(3,-11); ctx.stroke();
-  // handlebar
   ctx.beginPath(); ctx.moveTo(8,-11); ctx.lineTo(17,-8); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(-2,-11); ctx.lineTo(-10,-8); ctx.stroke();
-  // rider body
   ctx.fillStyle = col;
   rr(-4,-20,12,15,4); ctx.fill();
-  // helmet
   ctx.fillStyle = '#212121';
   ctx.beginPath(); ctx.arc(3,-20,9,0,Math.PI*2); ctx.fill();
-  // visor
   ctx.fillStyle = '#546E7A';
   ctx.beginPath(); ctx.arc(3,-20,6,-.6,.6); ctx.fill();
-  // exhaust puff (tiny circle)
   ctx.fillStyle = 'rgba(180,180,180,0.5)';
   ctx.beginPath(); ctx.arc(-18,5,4,0,Math.PI*2); ctx.fill();
 }
 
-/* ── SHARED HELPER ─────────────────────────── */
-function wheels_pair(x1, x2, bh, r) {
-  wheel(x1, bh-1, r);
-  wheel(x2, bh-1, r);
+// ─────────────────────────────────────────────
+// ROAD RENDERING
+// ─────────────────────────────────────────────
+function strokePath(pts) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+}
+
+function drawNetwork() {
+  const E = net.edges;
+  if (E.length) {
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+    // shadow
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = ROAD_W + 7;
+    for (const e of E) {
+      ctx.beginPath();
+      ctx.moveTo(e.pts[0].x, e.pts[0].y + 5);
+      for (let i = 1; i < e.pts.length; i++) ctx.lineTo(e.pts[i].x, e.pts[i].y + 5);
+      ctx.stroke();
+    }
+    // asphalt
+    ctx.strokeStyle = '#3D3D3D'; ctx.lineWidth = ROAD_W;
+    for (const e of E) { strokePath(e.pts); ctx.stroke(); }
+    // surface
+    ctx.strokeStyle = '#555'; ctx.lineWidth = ROAD_W - 8;
+    for (const e of E) { strokePath(e.pts); ctx.stroke(); }
+    // intersection caps
+    ctx.fillStyle = '#555';
+    for (const n of net.nodes) {
+      if (n.edges.length > 2) {
+        ctx.beginPath(); ctx.arc(n.x, n.y, (ROAD_W - 8) / 2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // center dashes
+    ctx.strokeStyle = '#FFD740'; ctx.lineWidth = 2.5; ctx.setLineDash([18, 12]);
+    for (const e of E) { strokePath(e.pts); ctx.stroke(); }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // active preview
+  if (isDrawing && activePts.length >= 2) {
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = ROAD_W + 7;
+    ctx.beginPath();
+    ctx.moveTo(activePts[0].x, activePts[0].y + 5);
+    for (let i = 1; i < activePts.length; i++) ctx.lineTo(activePts[i].x, activePts[i].y + 5);
+    ctx.stroke();
+    ctx.strokeStyle = '#3D3D3D'; ctx.lineWidth = ROAD_W; strokePath(activePts); ctx.stroke();
+    ctx.strokeStyle = '#555';    ctx.lineWidth = ROAD_W - 8; strokePath(activePts); ctx.stroke();
+    ctx.strokeStyle = '#FFD740'; ctx.lineWidth = 2.5; ctx.setLineDash([18, 12]);
+    strokePath(activePts); ctx.stroke(); ctx.setLineDash([]);
+    const last = activePts[activePts.length - 1];
+    const g = ctx.createRadialGradient(last.x, last.y, 0, last.x, last.y, 22);
+    g.addColorStop(0, 'rgba(255,255,200,0.7)');
+    g.addColorStop(.5, 'rgba(255,220,100,.3)');
+    g.addColorStop(1, 'rgba(255,200,50,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(last.x, last.y, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
 }
 
 // ─────────────────────────────────────────────
-// SPARKLE (spawn effect)
+// SPARKLE
 // ─────────────────────────────────────────────
 const sparkles = [];
 function addSparkle(x, y) {
@@ -651,23 +799,18 @@ function addSparkle(x, y) {
       vx: Math.cos(a) * (1 + Math.random() * 2.5),
       vy: Math.sin(a) * (1 + Math.random() * 2.5),
       life: 1, r: 3 + Math.random() * 4,
-      col: ['#FFD740','#FF6B6B','#4FC3F7','#A5D6A7'][Math.floor(Math.random()*4)]
+      col: ['#FFD740','#FF6B6B','#4FC3F7','#A5D6A7'][(Math.random()*4)|0]
     });
   }
 }
 function updateSparkles(dt) {
-  for (const s of sparkles) {
-    s.x += s.vx; s.y += s.vy;
-    s.life -= dt / 500;
-  }
-  sparkles.splice(0, sparkles.filter(s=>s.life<=0).length);
-  // keep only alive
-  sparkles.length = sparkles.filter(s=>s.life>0).length;
+  for (const s of sparkles) { s.x += s.vx; s.y += s.vy; s.life -= dt / 500; }
+  let i = sparkles.length;
+  while (i--) { if (sparkles[i].life <= 0) sparkles.splice(i, 1); }
 }
 function drawSparkles() {
   for (const s of sparkles) {
-    if (s.life <= 0) continue;
-    ctx.globalAlpha = s.life;
+    ctx.globalAlpha = Math.max(0, s.life);
     ctx.fillStyle = s.col;
     ctx.beginPath(); ctx.arc(s.x, s.y, s.r * s.life, 0, Math.PI*2); ctx.fill();
   }
@@ -675,32 +818,49 @@ function drawSparkles() {
 }
 
 // ─────────────────────────────────────────────
+// UI
+// ─────────────────────────────────────────────
+function hideHint() { hint.classList.add('hide'); }
+function showHint() { hint.classList.remove('hide'); }
+function refreshClearBtn() {
+  if (strokes.length) clearBtn.classList.add('show');
+  else clearBtn.classList.remove('show');
+}
+
+clearBtn.addEventListener('click', e => {
+  e.stopPropagation();
+  strokes = [];
+  net = { nodes: [], edges: [] };
+  vehicles.length = 0;
+  refreshClearBtn();
+  showHint();
+});
+clearBtn.addEventListener('touchstart', e => e.stopPropagation(), { passive: true });
+
+// ─────────────────────────────────────────────
 // INPUT
 // ─────────────────────────────────────────────
 function onStart(x, y) {
-  activeRoad = new Road();
-  activeRoad.push(x, y);
-  roads.push(activeRoad);
+  activePts = [{ x, y }];
   isDrawing = true;
-  if (hintShown) { hintShown = false; hint.style.opacity = '0'; }
-  // limit road count
-  while (roads.length > 10) {
-    const old = roads.shift();
-    old.vehicles = [];
-  }
+  hideHint();
 }
 function onMove(x, y) {
-  if (!isDrawing || !activeRoad) return;
-  activeRoad.push(x, y);
+  if (!isDrawing) return;
+  const p = activePts[activePts.length - 1];
+  if (Math.hypot(x - p.x, y - p.y) < MIN_DIST) return;
+  activePts.push({ x, y });
 }
 function onEnd() {
-  isDrawing = false;
-  if (activeRoad) {
-    activeRoad.spawnT = 400;
-    const p = activeRoad.pts[0];
-    if (p) addSparkle(p.x, p.y);
+  if (isDrawing && activePts.length >= 2) {
+    strokes.push(activePts.slice());
+    if (strokes.length > 16) strokes.shift();
+    rebuild();
+    addSparkle(activePts[0].x, activePts[0].y);
+    refreshClearBtn();
   }
-  activeRoad = null;
+  isDrawing = false;
+  activePts = [];
 }
 
 canvas.addEventListener('touchstart', e => {
@@ -708,16 +868,13 @@ canvas.addEventListener('touchstart', e => {
   const t = e.changedTouches[0];
   onStart(t.clientX, t.clientY);
 }, { passive: false });
-
 canvas.addEventListener('touchmove', e => {
   e.preventDefault();
   const t = e.changedTouches[0];
   onMove(t.clientX, t.clientY);
 }, { passive: false });
-
-canvas.addEventListener('touchend',   e => { e.preventDefault(); onEnd(); }, { passive: false });
-canvas.addEventListener('touchcancel',e => { e.preventDefault(); onEnd(); }, { passive: false });
-
+canvas.addEventListener('touchend',    e => { e.preventDefault(); onEnd(); }, { passive: false });
+canvas.addEventListener('touchcancel', e => { e.preventDefault(); onEnd(); }, { passive: false });
 canvas.addEventListener('mousedown', e => onStart(e.clientX, e.clientY));
 canvas.addEventListener('mousemove', e => onMove(e.clientX, e.clientY));
 canvas.addEventListener('mouseup',   onEnd);
@@ -726,30 +883,23 @@ canvas.addEventListener('mouseup',   onEnd);
 // MAIN LOOP
 // ─────────────────────────────────────────────
 let lastTime = null;
-
 function loop(now) {
   const dt = lastTime === null ? 0 : Math.min(now - lastTime, 50);
   lastTime = now;
 
   ctx.clearRect(0, 0, W, H);
-
   drawBackground();
+  drawNetwork();
 
-  // draw roads
-  for (const road of roads) road.draw();
+  for (const v of vehicles) v.update(dt);
+  for (const v of vehicles) v.draw();
 
-  // update + draw vehicles
-  for (const road of roads) road.update(dt);
-  for (const road of roads) {
-    for (const v of road.vehicles) v.draw();
-  }
-
+  manageSpawns(dt);
   updateSparkles(dt);
   drawSparkles();
 
   requestAnimationFrame(loop);
 }
-
 requestAnimationFrame(t => { lastTime = t; loop(t); });
 </script>
 </body>
