@@ -128,6 +128,49 @@ function wheel(x, y, r) {
   ctx.beginPath(); ctx.arc(x, y, r * 0.25, 0, Math.PI * 2); ctx.fill();
 }
 
+// スポーク付きホイール（バイク用）
+function _spokedWheel(x, y, r, hubCol) {
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#2C2C2C'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x,y,r-1.5,0,Math.PI*2); ctx.stroke();
+  ctx.strokeStyle = '#A8B2BA'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(x,y,r-4.5,0,Math.PI*2); ctx.stroke();
+  ctx.strokeStyle = '#8E9EAB'; ctx.lineWidth = 1.5;
+  for (let i=0;i<6;i++){
+    const a=(i/6)*Math.PI*2;
+    ctx.beginPath();
+    ctx.moveTo(x+Math.cos(a)*(r-5), y+Math.sin(a)*(r-5));
+    ctx.lineTo(x,y); ctx.stroke();
+  }
+  ctx.fillStyle = hubCol||'#7F8C8D';
+  ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#D0D8DC';
+  ctx.beginPath(); ctx.arc(x,y,1.8,0,Math.PI*2); ctx.fill();
+}
+
+// クローラー（ブルドーザー・ショベルカー用）
+function _track(x, y, w, h) {
+  const r = h/2;
+  ctx.fillStyle = '#282828';
+  rr(x, y, w, h, r); ctx.fill();
+  ctx.fillStyle = '#3A3A3A';
+  const n=7, pw=Math.max(3,(w-h*2)/n*0.6);
+  for (let i=0;i<n;i++){
+    const px=x+r+(w-h*2)/n*i+(w-h*2)/n*0.2;
+    rr(px,y+2,pw,h-4,1); ctx.fill();
+  }
+  ctx.fillStyle = '#2A2A2A';
+  ctx.beginPath(); ctx.arc(x+r,y+r,r-1,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x+w-r,y+r,r-1,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#454545';
+  ctx.beginPath(); ctx.arc(x+r,y+r,r-4,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x+w-r,y+r,r-4,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#333';
+  ctx.beginPath(); ctx.arc(x+w*0.4,y+r,r-5,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x+w*0.6,y+r,r-5,0,Math.PI*2); ctx.fill();
+}
+
 // 線分交差。p1p2 と p3p4 が交わるなら {t,u,x,y} (t:p1p2上, u:p3p4上, 0..1) を返す
 function segInt(p1, p2, p3, p4) {
   const rx = p2.x - p1.x, ry = p2.y - p1.y;
@@ -415,14 +458,28 @@ const SPECS = {
   fire:      { spd: [105, 175] },
   taxi:      { spd: [115, 180] },
   bike:      { spd: [150, 275] },
+  sports:    { spd: [200, 320] },
+  dump:      { spd: [50,  90]  },
+  bulldozer: { spd: [22,  42]  },
+  roller:    { spd: [20,  38]  },
+  crane:     { spd: [38,  68]  },
+  excavator: { spd: [28,  52]  },
+  garbage:   { spd: [48,  82]  },
 };
-const SEDAN_COLORS = ['#FF6B6B','#FF8E53','#4FC3C3','#45B7D1','#66BB6A','#AB9FF2','#F06292','#FFB74D'];
+const SEDAN_COLORS  = ['#FF6B6B','#FF8E53','#4FC3C3','#45B7D1','#66BB6A','#AB9FF2','#F06292','#FFB74D'];
+const SPORTS_COLORS = ['#F44336','#FFD600','#1565C0','#7B1FA2','#00ACC1','#2E7D32'];
+const DUMP_COLORS   = ['#F57F17','#FFA000','#E65100'];
+const BIKE_COLORS   = ['#7B1FA2','#1565C0','#BF360C','#1B5E20','#E65100'];
 const TYPES = [
   'sedan','sedan','sedan','sedan','sedan',
   'bus','truck','truck',
   'ambulance','police','fire',
   'taxi','taxi',
   'bike','bike','bike',
+  'sports','sports',
+  'dump','dump',
+  'bulldozer','roller','crane','excavator',
+  'garbage',
 ];
 function pickType() { return TYPES[(Math.random() * TYPES.length) | 0]; }
 
@@ -436,10 +493,12 @@ class Vehicle {
     this.edge = null; this.pos = 0; this.dir = 1;
     this.fade = 0;
     this.x = 0; this.y = 0; this.angle = 0;
-    if (type === 'sedan')       this.color = SEDAN_COLORS[(Math.random() * SEDAN_COLORS.length) | 0];
-    else if (type === 'truck')  this.color = Math.random() < 0.5 ? '#78909C' : '#EF6C00';
-    else if (type === 'bike')   this.color = Math.random() < 0.5 ? '#7B1FA2' : '#1565C0';
-    else                        this.color = null;
+    if      (type === 'sedan')    this.color = SEDAN_COLORS [(Math.random()*SEDAN_COLORS.length) |0];
+    else if (type === 'sports')   this.color = SPORTS_COLORS[(Math.random()*SPORTS_COLORS.length)|0];
+    else if (type === 'truck')    this.color = Math.random() < 0.5 ? '#78909C' : '#EF6C00';
+    else if (type === 'dump')     this.color = DUMP_COLORS  [(Math.random()*DUMP_COLORS.length)  |0];
+    else if (type === 'bike')     this.color = BIKE_COLORS  [(Math.random()*BIKE_COLORS.length)  |0];
+    else                          this.color = null;
   }
 
   placeRandom() {
@@ -519,14 +578,21 @@ function manageSpawns(dt) {
 // ─────────────────────────────────────────────
 function drawVehicle(type, color) {
   switch (type) {
-    case 'sedan':     _sedan(color);   break;
-    case 'bus':       _bus();          break;
-    case 'truck':     _truck(color);   break;
-    case 'ambulance': _ambulance();    break;
-    case 'police':    _police();       break;
-    case 'fire':      _fire();         break;
-    case 'taxi':      _taxi();         break;
-    case 'bike':      _bike(color);    break;
+    case 'sedan':     _sedan(color);     break;
+    case 'bus':       _bus();            break;
+    case 'truck':     _truck(color);     break;
+    case 'ambulance': _ambulance();      break;
+    case 'police':    _police();         break;
+    case 'fire':      _fire();           break;
+    case 'taxi':      _taxi();           break;
+    case 'bike':      _bike(color);      break;
+    case 'sports':    _sports(color);    break;
+    case 'dump':      _dump(color);      break;
+    case 'bulldozer': _bulldozer();      break;
+    case 'roller':    _roller();         break;
+    case 'crane':     _crane();          break;
+    case 'excavator': _excavator();      break;
+    case 'garbage':   _garbage();        break;
   }
 }
 
@@ -704,20 +770,352 @@ function _taxi() {
 }
 
 function _bike(col) {
-  wheel(-12, 9, 10); wheel(12, 9, 10);
-  ctx.strokeStyle = col; ctx.lineWidth=4; ctx.lineCap='round';
-  ctx.beginPath(); ctx.moveTo(-12,9); ctx.lineTo(2,-2); ctx.lineTo(12,9); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(2,-2); ctx.lineTo(3,-11); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(8,-11); ctx.lineTo(17,-8); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(-2,-11); ctx.lineTo(-10,-8); ctx.stroke();
-  ctx.fillStyle = col;
-  rr(-4,-20,12,15,4); ctx.fill();
-  ctx.fillStyle = '#212121';
-  ctx.beginPath(); ctx.arc(3,-20,9,0,Math.PI*2); ctx.fill();
-  ctx.fillStyle = '#546E7A';
-  ctx.beginPath(); ctx.arc(3,-20,6,-.6,.6); ctx.fill();
-  ctx.fillStyle = 'rgba(180,180,180,0.5)';
-  ctx.beginPath(); ctx.arc(-18,5,4,0,Math.PI*2); ctx.fill();
+  // ── 排気煙 ──
+  ctx.fillStyle='rgba(200,200,200,0.38)';
+  ctx.beginPath(); ctx.arc(-30,8,4.5,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(-33,6,3,0,Math.PI*2); ctx.fill();
+  // ── マフラー ──
+  ctx.strokeStyle='#8D9EA7'; ctx.lineWidth=5; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(-8,8); ctx.lineTo(-22,12); ctx.stroke();
+  ctx.strokeStyle='#B0BEC5'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.moveTo(-21,12); ctx.lineTo(-28,10); ctx.stroke();
+  // ── ホイール ──
+  _spokedWheel(-15, 10, 13, col);
+  _spokedWheel( 18, 10, 12, col);
+  // ── スイングアーム ──
+  ctx.strokeStyle='#6D7F8B'; ctx.lineWidth=4; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(-15,10); ctx.lineTo(2,3); ctx.stroke();
+  // ── フロントフォーク ──
+  ctx.strokeStyle='#B0BEC5'; ctx.lineWidth=5; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(18,10); ctx.lineTo(13,-16); ctx.stroke();
+  // ── エンジンブロック ──
+  ctx.fillStyle='#4A5568';
+  rr(-7,0,18,13,4); ctx.fill();
+  ctx.fillStyle='#626C7A';
+  rr(-5,1,14,7,3); ctx.fill();
+  // ── メインフレーム ──
+  ctx.strokeStyle=col; ctx.lineWidth=6; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(2,3); ctx.lineTo(-6,-13); ctx.lineTo(13,-16); ctx.stroke();
+  // ── シート ──
+  ctx.fillStyle='#1A1A2E';
+  rr(-18,-10,18,7,4); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.12)';
+  rr(-16,-9,14,3,2); ctx.fill();
+  // ── 燃料タンク ──
+  ctx.fillStyle=col;
+  rr(-5,-24,22,14,7); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.28)';
+  rr(-2,-22,12,5,4); ctx.fill();
+  // ── フロントカウル ──
+  ctx.fillStyle=col;
+  rr(10,-28,14,18,6); ctx.fill();
+  ctx.fillStyle='rgba(175,228,255,0.82)';
+  rr(12,-26,10,12,4); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.4)';
+  rr(13,-25,5,5,3); ctx.fill();
+  // ヘッドライト
+  ctx.fillStyle='#FFFDE7'; rr(22,-20,5,9,2); ctx.fill();
+  ctx.fillStyle='rgba(255,240,120,0.7)'; rr(24,-18,3,4,1); ctx.fill();
+  // ── ライダー体 ──
+  ctx.fillStyle=col;
+  rr(-12,-38,20,29,6); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.2)';
+  rr(-10,-37,16,8,4); ctx.fill();
+  // 腕
+  ctx.strokeStyle=col; ctx.lineWidth=7; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(4,-22); ctx.lineTo(15,-20); ctx.stroke();
+  // ── ヘルメット ──
+  ctx.fillStyle=col;
+  ctx.beginPath(); ctx.arc(-2,-42,12,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='rgba(0,0,0,0.32)';
+  ctx.beginPath(); ctx.arc(-2,-42,12,-Math.PI,-0.15); ctx.fill();
+  // バイザー
+  ctx.fillStyle='rgba(80,165,225,0.88)';
+  ctx.beginPath(); ctx.arc(-2,-42,10,-0.55,0.6); ctx.lineTo(-2,-42); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.38)';
+  ctx.beginPath(); ctx.arc(-2,-42,8,-0.4,0.05); ctx.lineTo(-2,-42); ctx.fill();
+}
+
+/* ── スポーツカー ─────────────────────── */
+function _sports(col) {
+  const bw=34, bh=9, rh=10;
+  // リアスポイラー
+  ctx.fillStyle='#1A1A1A';
+  rr(-bw-5,-bh-8,10,4,2); ctx.fill();
+  ctx.fillStyle='rgba(0,0,0,0.45)';
+  rr(-bw-3,-bh-5,6,bh+1,1); ctx.fill();
+  // ボディ
+  ctx.fillStyle=col;
+  rr(-bw,-bh,bw*2,bh*2,8); ctx.fill();
+  // ルーフ（前寄り・低め）
+  rr(-bw+17,-bh-rh,bw*2-30,rh+3,9); ctx.fill();
+  // ボディハイライト
+  ctx.fillStyle='rgba(255,255,255,0.26)';
+  rr(-bw+2,-bh+1,bw*2-4,4,3); ctx.fill();
+  // サイドエアインテーク
+  ctx.fillStyle='rgba(0,0,0,0.55)';
+  rr(-bw+8,-3,14,7,2); ctx.fill();
+  for(let i=0;i<3;i++){ ctx.fillStyle='rgba(0,0,0,0.4)'; rr(-bw+10+i*4,-2,2,5,1); ctx.fill(); }
+  // リアウィンドウ
+  ctx.fillStyle='#B8DFF0';
+  rr(-bw+19,-bh-rh+2,12,rh-1,3); ctx.fill();
+  // フロントウィンドウ（大型・傾斜）
+  ctx.fillStyle='#B8DFF0';
+  rr(bw-24,-bh-rh+2,15,rh-1,3); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.3)';
+  rr(bw-23,-bh-rh+3,5,5,2); ctx.fill();
+  // ヘッドライト
+  ctx.fillStyle='#FFFDE7'; rr(bw-5,-bh+1,5,6,2); ctx.fill();
+  ctx.fillStyle='#FFCA28'; rr(bw-5,-bh+3,5,3,1); ctx.fill();
+  ctx.fillStyle='rgba(255,245,180,0.7)'; rr(bw-6,-bh+7,6,2,1); ctx.fill();
+  // テールライト
+  ctx.fillStyle='#EF5350'; rr(-bw,-bh+2,4,5,2); ctx.fill();
+  // ホイール
+  wheel(-bw+14, bh, 10);
+  wheel( bw-14, bh, 10);
+}
+
+/* ── ダンプカー ───────────────────────── */
+function _dump(col) {
+  // ダンプベッド（少し傾けて荷物が入っている感）
+  ctx.save();
+  ctx.translate(-5,-4); ctx.rotate(-0.09);
+  ctx.fillStyle=col;
+  rr(-32,-10,56,23,5); ctx.fill();
+  ctx.fillStyle='rgba(0,0,0,0.22)';
+  rr(-32,-10,56,8,[5,5,0,0]); ctx.fill();
+  // 荷物（土）
+  ctx.fillStyle='#8D6E63';
+  rr(-30,-6,52,12,3); ctx.fill();
+  ctx.fillStyle='#795548';
+  ctx.beginPath(); ctx.ellipse(-4,-7,24,5,0,0,Math.PI); ctx.fill();
+  ctx.restore();
+  // ヒンジ
+  ctx.fillStyle='#555';
+  ctx.beginPath(); ctx.arc(-10,8,4,0,Math.PI*2); ctx.fill();
+  // キャブ
+  ctx.fillStyle=col;
+  rr(12,-22,30,32,7); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.22)';
+  rr(13,-21,28,8,3); ctx.fill();
+  ctx.fillStyle='#B8DFF0';
+  rr(15,-20,24,15,3); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.3)';
+  rr(16,-19,9,5,2); ctx.fill();
+  ctx.fillStyle='#FFFDE7'; rr(40,-6,4,10,2); ctx.fill();
+  ctx.fillStyle='#FFCA28'; rr(40,-3,4,5,1); ctx.fill();
+  ctx.fillStyle='#EF5350'; rr(-38,-4,4,8,2); ctx.fill();
+  wheel(-24,12,11); wheel(-8,12,11); wheel(28,12,11);
+}
+
+/* ── ブルドーザー ─────────────────────── */
+function _bulldozer() {
+  // クローラー
+  _track(-38, 2, 76, 16);
+  // ブレードアーム
+  ctx.strokeStyle='#B07800'; ctx.lineWidth=5; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(20,0); ctx.lineTo(34,-6); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(20,12); ctx.lineTo(34,14); ctx.stroke();
+  // ブレード
+  ctx.fillStyle='#DDB300';
+  rr(32,-24,13,46,3); ctx.fill();
+  ctx.fillStyle='#C8A000';
+  rr(38,-22,6,42,2); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.18)';
+  rr(33,-22,4,40,2); ctx.fill();
+  // ボディ
+  ctx.fillStyle='#F5A623';
+  rr(-38,-14,72,18,5); ctx.fill();
+  ctx.fillStyle='#E89010';
+  rr(-38,-14,72,7,[5,5,0,0]); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.18)';
+  rr(-36,-12,68,4,3); ctx.fill();
+  // キャブ
+  ctx.fillStyle='#F5A623';
+  rr(-32,-32,30,20,6); ctx.fill();
+  ctx.fillStyle='#B8DFF0';
+  rr(-29,-29,24,13,3); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.3)';
+  rr(-28,-28,9,5,2); ctx.fill();
+  // 排気管
+  ctx.fillStyle='#5D5D5D';
+  rr(-8,-44,7,14,3); ctx.fill();
+  ctx.fillStyle='rgba(155,155,155,0.5)';
+  ctx.beginPath(); ctx.arc(-5,-48,5,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(-3,-53,3.5,0,Math.PI*2); ctx.fill();
+}
+
+/* ── ロードローラー ───────────────────── */
+function _roller() {
+  // フロントドラム（大）
+  ctx.fillStyle='#546E7A';
+  ctx.beginPath(); ctx.arc(22,10,22,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#607D8B';
+  ctx.beginPath(); ctx.arc(22,10,16,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle='#455A64'; ctx.lineWidth=2.5;
+  for(let i=0;i<5;i++){
+    const a=(i/5)*Math.PI*2;
+    ctx.beginPath();
+    ctx.moveTo(22+Math.cos(a)*12,10+Math.sin(a)*12);
+    ctx.lineTo(22+Math.cos(a)*20,10+Math.sin(a)*20); ctx.stroke();
+  }
+  ctx.fillStyle='#B0BEC5'; ctx.beginPath(); ctx.arc(22,10,5,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#ECEFF1'; ctx.beginPath(); ctx.arc(22,10,2,0,Math.PI*2); ctx.fill();
+  // フレーム
+  ctx.fillStyle='#FF8F00';
+  rr(-32,-15,48,22,5); ctx.fill();
+  ctx.fillStyle='#E65100';
+  rr(-32,-15,48,8,[5,5,0,0]); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.2)';
+  rr(-30,-13,44,5,3); ctx.fill();
+  // ROPS（安全フレーム）
+  ctx.strokeStyle='#E65100'; ctx.lineWidth=5; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(-28,-14); ctx.lineTo(-28,-32);
+  ctx.moveTo(-8,-14); ctx.lineTo(-8,-32);
+  ctx.moveTo(-28,-32); ctx.lineTo(-8,-32); ctx.stroke();
+  // キャブ
+  ctx.fillStyle='#FF8F00';
+  rr(-30,-32,25,20,5); ctx.fill();
+  ctx.fillStyle='#B8DFF0';
+  rr(-27,-29,19,13,3); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.3)';
+  rr(-26,-28,8,5,2); ctx.fill();
+  // リアホイール
+  wheel(-26,10,10);
+  // 排気管
+  ctx.fillStyle='#5D5D5D'; rr(-20,-44,6,14,3); ctx.fill();
+  ctx.fillStyle='rgba(155,155,155,0.48)';
+  ctx.beginPath(); ctx.arc(-17,-48,4.5,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#FFFDE7'; rr(42,-3,4,8,2); ctx.fill();
+}
+
+/* ── クレーン車 ───────────────────────── */
+function _crane() {
+  // 車体（キャリア）
+  ctx.fillStyle='#F57F17';
+  rr(-42,-14,78,24,5); ctx.fill();
+  ctx.fillStyle='#E65100';
+  rr(-42,-14,78,8,[5,5,0,0]); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.18)';
+  rr(-40,-12,74,4,3); ctx.fill();
+  // アウトリガー
+  ctx.fillStyle='#37474F'; rr(-42,9,16,5,2); ctx.fill();
+  rr(26,9,16,5,2); ctx.fill();
+  // 旋回体
+  ctx.fillStyle='#EF6C00';
+  ctx.beginPath(); ctx.arc(-8,-14,12,0,Math.PI*2); ctx.fill();
+  // ブーム（太い）
+  ctx.strokeStyle='#F57F17'; ctx.lineWidth=10; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(-8,-14); ctx.lineTo(30,-58); ctx.stroke();
+  ctx.strokeStyle='#FF9800'; ctx.lineWidth=6;
+  ctx.beginPath(); ctx.moveTo(-6,-14); ctx.lineTo(32,-58); ctx.stroke();
+  // エクステンション
+  ctx.strokeStyle='#FFB300'; ctx.lineWidth=5; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(30,-58); ctx.lineTo(46,-48); ctx.stroke();
+  // ワイヤー
+  ctx.strokeStyle='#616161'; ctx.lineWidth=1.5;
+  ctx.setLineDash([4,3]);
+  ctx.beginPath(); ctx.moveTo(46,-48); ctx.lineTo(46,-32); ctx.stroke();
+  ctx.setLineDash([]);
+  // フック
+  ctx.fillStyle='#424242'; rr(42,-33,8,6,2); ctx.fill();
+  ctx.strokeStyle='#616161'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(46,-26,5,Math.PI,Math.PI*1.8); ctx.stroke();
+  // キャブ
+  ctx.fillStyle='#F57F17';
+  rr(18,-24,28,34,7); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.22)';
+  rr(19,-23,26,8,3); ctx.fill();
+  ctx.fillStyle='#B8DFF0';
+  rr(21,-22,22,16,3); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.3)';
+  rr(22,-21,8,5,2); ctx.fill();
+  ctx.fillStyle='#FFFDE7'; rr(44,-6,4,10,2); ctx.fill();
+  ctx.fillStyle='#FFCA28'; rr(44,-3,4,5,1); ctx.fill();
+  ctx.fillStyle='#EF5350'; rr(-42,-5,4,9,2); ctx.fill();
+  wheel(-28,10,10); wheel(-12,10,10); wheel(30,10,10);
+}
+
+/* ── ショベルカー ─────────────────────── */
+function _excavator() {
+  // クローラー
+  _track(-38, 3, 76, 17);
+  // 旋回フレーム
+  ctx.fillStyle='#F9A825';
+  rr(-24,-4,48,8,4); ctx.fill();
+  // 上部ボディ
+  ctx.fillStyle='#F9A825';
+  rr(-30,-26,60,30,6); ctx.fill();
+  ctx.fillStyle='#E89010';
+  rr(-30,-26,60,10,[6,6,0,0]); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.18)';
+  rr(-28,-24,56,5,3); ctx.fill();
+  // キャブ窓
+  ctx.fillStyle='#B8DFF0';
+  rr(-28,-23,26,17,4); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.3)';
+  rr(-26,-22,10,6,2); ctx.fill();
+  // 排気管
+  ctx.fillStyle='#5D5D5D'; rr(-16,-38,6,14,3); ctx.fill();
+  ctx.fillStyle='rgba(155,155,155,0.5)';
+  ctx.beginPath(); ctx.arc(-13,-42,4,0,Math.PI*2); ctx.fill();
+  // ブーム
+  ctx.strokeStyle='#E89010'; ctx.lineWidth=11; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(18,-10); ctx.lineTo(38,-42); ctx.stroke();
+  ctx.strokeStyle='#F9A825'; ctx.lineWidth=7;
+  ctx.beginPath(); ctx.moveTo(19,-10); ctx.lineTo(39,-42); ctx.stroke();
+  // アーム
+  ctx.strokeStyle='#E89010'; ctx.lineWidth=9; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(38,-42); ctx.lineTo(58,-30); ctx.stroke();
+  ctx.strokeStyle='#F9A825'; ctx.lineWidth=5;
+  ctx.beginPath(); ctx.moveTo(39,-41); ctx.lineTo(59,-29); ctx.stroke();
+  // バケット
+  ctx.fillStyle='#E89010';
+  rr(52,-34,16,13,3); ctx.fill();
+  ctx.fillStyle='rgba(0,0,0,0.2)';
+  rr(54,-32,10,4,2); ctx.fill();
+  // バケットの歯
+  ctx.fillStyle='#BF6E00';
+  for(let i=0;i<4;i++){
+    ctx.beginPath();
+    ctx.moveTo(52+i*4,-21); ctx.lineTo(53.5+i*4,-25); ctx.lineTo(56+i*4,-21);
+    ctx.fill();
+  }
+}
+
+/* ── ごみ収集車 ───────────────────────── */
+function _garbage() {
+  // コンパクタボディ
+  ctx.fillStyle='#43A047';
+  rr(-42,-14,74,24,5); ctx.fill();
+  ctx.fillStyle='#2E7D32';
+  rr(-42,-14,74,9,[5,5,0,0]); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.15)';
+  rr(-40,-12,70,4,3); ctx.fill();
+  // 警告ストライプ
+  ctx.save();
+  ctx.beginPath(); rr(-42,-14,40,24,5); ctx.clip();
+  for(let i=0;i<6;i++){
+    ctx.fillStyle=i%2===0?'rgba(255,200,0,0.38)':'rgba(0,0,0,0.18)';
+    ctx.fillRect(-42+i*8,-14,8,24);
+  }
+  ctx.restore();
+  // 投入口（後部）
+  ctx.fillStyle='#1B5E20'; rr(-42,-10,10,18,3); ctx.fill();
+  ctx.fillStyle='#111'; rr(-40,-8,6,14,2); ctx.fill();
+  // キャブ
+  ctx.fillStyle='#66BB6A';
+  rr(28,-22,18,32,7); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.22)';
+  rr(29,-21,16,8,3); ctx.fill();
+  ctx.fillStyle='#B8DFF0';
+  rr(30,-20,14,14,3); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.3)';
+  rr(31,-19,6,5,2); ctx.fill();
+  ctx.fillStyle='#FFFDE7'; rr(44,-6,4,10,2); ctx.fill();
+  ctx.fillStyle='#FFCA28'; rr(44,-3,4,5,1); ctx.fill();
+  ctx.fillStyle='#EF5350'; rr(-42,-5,4,9,2); ctx.fill();
+  wheel(-28,12,10); wheel(-12,12,10); wheel(34,12,10);
 }
 
 // ─────────────────────────────────────────────
