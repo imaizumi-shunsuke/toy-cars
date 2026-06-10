@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>くるまのみち 🚗</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #7EC8E3; }
+body { touch-action: none; user-select: none; -webkit-user-select: none; }
+canvas { display: block; }
+#hint {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  pointer-events: none;
+  transition: opacity 1.2s ease;
+}
+#hint .icon { font-size: 52px; display: block; margin-bottom: 10px; animation: bounce 1.6s infinite ease-in-out; }
+#hint .text {
+  font-family: 'Hiragino Maru Gothic Pro', 'BIZ UDPGothic', 'Noto Sans JP', sans-serif;
+  font-size: 20px;
+  color: rgba(50, 30, 10, 0.7);
+  background: rgba(255,255,255,0.75);
+  padding: 10px 22px;
+  border-radius: 22px;
+  line-height: 1.8;
+}
+@keyframes bounce {
+  0%, 100% { transform: translateY(0); }
+  50%       { transform: translateY(-10px); }
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">
+  <span class="icon">✏️</span>
+  <span class="text">指でなぞって<br>道を描こう！</span>
+</div>
+<script>
+'use strict';
+
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+const hint   = document.getElementById('hint');
+
+let W, H;
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ─────────────────────────────────────────────
+// UTILS
+// ─────────────────────────────────────────────
+function rr(x, y, w, h, r) {
+  r = Math.min(Math.abs(r), Math.abs(w) / 2, Math.abs(h) / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y,     x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h,     x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y,         x + r, y);
+  ctx.closePath();
+}
+
+function wheel(x, y, r) {
+  ctx.fillStyle = '#1A1A1A';
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#DDDDDD';
+  ctx.beginPath(); ctx.arc(x, y, r * 0.55, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#555';
+  ctx.beginPath(); ctx.arc(x, y, r * 0.25, 0, Math.PI * 2); ctx.fill();
+}
+
+// ─────────────────────────────────────────────
+// BACKGROUND
+// ─────────────────────────────────────────────
+const clouds = Array.from({ length: 6 }, (_, i) => ({
+  x:     (i / 6) * 1600 - 100,
+  y:     20 + Math.random() * 110,
+  w:     75 + Math.random() * 65,
+  h:     32 + Math.random() * 24,
+  speed: 0.12 + Math.random() * 0.22,
+}));
+
+function drawCloud(x, y, w, h) {
+  ctx.beginPath();
+  ctx.ellipse(x + w * 0.38, y + h * 0.58, w * 0.36, h * 0.42, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + w * 0.60, y + h * 0.44, w * 0.30, h * 0.50, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + w * 0.18, y + h * 0.60, w * 0.23, h * 0.37, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + w * 0.80, y + h * 0.63, w * 0.20, h * 0.33, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawBackground() {
+  // Sky
+  const sky = ctx.createLinearGradient(0, 0, 0, H * 0.72);
+  sky.addColorStop(0, '#7EC8E3');
+  sky.addColorStop(1, '#C8E9F6');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  // Sun
+  ctx.fillStyle = '#FFE066';
+  ctx.beginPath(); ctx.arc(W - 75, 72, 38, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#FFF3A0';
+  ctx.beginPath(); ctx.arc(W - 84, 62, 17, 0, Math.PI * 2); ctx.fill();
+  // rays
+  ctx.strokeStyle = 'rgba(255,220,40,0.45)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(W - 75 + Math.cos(a) * 44, 72 + Math.sin(a) * 44);
+    ctx.lineTo(W - 75 + Math.cos(a) * 60, 72 + Math.sin(a) * 60);
+    ctx.stroke();
+  }
+
+  // Ground
+  const grd = ctx.createLinearGradient(0, H * 0.68, 0, H);
+  grd.addColorStop(0,   '#72C15A');
+  grd.addColorStop(0.3, '#5DAF45');
+  grd.addColorStop(1,   '#4D9638');
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, H * 0.68, W, H * 0.32);
+
+  // Ground edge stripe
+  ctx.fillStyle = '#4EA83A';
+  ctx.fillRect(0, H * 0.68, W, 5);
+
+  // Clouds
+  ctx.fillStyle = 'rgba(255,255,255,0.90)';
+  for (const c of clouds) {
+    drawCloud(c.x, c.y, c.w, c.h);
+    c.x += c.speed;
+    if (c.x > W + 160) c.x = -160;
+  }
+}
+
+// ─────────────────────────────────────────────
+// ROAD
+// ─────────────────────────────────────────────
+const ROAD_W   = 54;
+const MIN_DIST = 7;
+const roads    = [];
+let activeRoad = null;
+let isDrawing  = false;
+let hintShown  = true;
+
+class Road {
+  constructor() {
+    this.pts      = [];
+    this.cumLen   = [0];
+    this.total    = 0;
+    this.vehicles = [];
+    this.spawnT   = 600;
+    this.spawnInterval = 2200 + Math.random() * 1800;
+    this.createdAt = Date.now();
+  }
+
+  push(x, y) {
+    if (this.pts.length > 0) {
+      const p = this.pts[this.pts.length - 1];
+      const d = Math.hypot(x - p.x, y - p.y);
+      if (d < MIN_DIST) return;
+      this.total += d;
+    }
+    this.pts.push({ x, y });
+    this.cumLen.push(this.total);
+  }
+
+  posAt(t) {
+    const pts = this.pts;
+    if (pts.length < 2) return null;
+    t = Math.max(0, Math.min(t, this.total));
+
+    let lo = 0, hi = this.cumLen.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.cumLen[mid] <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    const seg = Math.min(lo, pts.length - 2);
+    const d0  = this.cumLen[seg];
+    const d1  = this.cumLen[seg + 1];
+    const α   = d1 > d0 ? (t - d0) / (d1 - d0) : 0;
+    const p0  = pts[seg];
+    const p1  = pts[seg + 1];
+    return {
+      x:     p0.x + (p1.x - p0.x) * α,
+      y:     p0.y + (p1.y - p0.y) * α,
+      angle: Math.atan2(p1.y - p0.y, p1.x - p0.x),
+    };
+  }
+
+  draw() {
+    const pts = this.pts;
+    if (pts.length < 2) return;
+
+    ctx.save();
+    ctx.lineCap  = 'round';
+    ctx.lineJoin = 'round';
+
+    // shadow
+    ctx.strokeStyle = 'rgba(0,0,0,0.20)';
+    ctx.lineWidth   = ROAD_W + 7;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y + 5);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y + 5);
+    ctx.stroke();
+
+    // asphalt base
+    ctx.strokeStyle = '#3D3D3D';
+    ctx.lineWidth   = ROAD_W;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+
+    // lighter surface
+    ctx.strokeStyle = '#555555';
+    ctx.lineWidth   = ROAD_W - 8;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+
+    // center dash
+    ctx.strokeStyle = '#FFD740';
+    ctx.lineWidth   = 2.5;
+    ctx.setLineDash([18, 12]);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // drawing cursor (glow at end while being drawn)
+    if (isDrawing && this === activeRoad && pts.length >= 1) {
+      const last = pts[pts.length - 1];
+      const grad = ctx.createRadialGradient(last.x, last.y, 0, last.x, last.y, 22);
+      grad.addColorStop(0,   'rgba(255,255,200,0.7)');
+      grad.addColorStop(0.5, 'rgba(255,220,100,0.3)');
+      grad.addColorStop(1,   'rgba(255,200,50,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(last.x, last.y, 22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  update(dt) {
+    this.spawnT -= dt;
+    if (this.spawnT <= 0 && this.pts.length >= 3 && this.total > 80) {
+      this.spawnT = this.spawnInterval;
+      this.spawnInterval = 1800 + Math.random() * 2000;
+      this._spawn();
+    }
+    for (const v of this.vehicles) v.update(dt);
+    this.vehicles = this.vehicles.filter(v => v.alive);
+  }
+
+  _spawn() {
+    if (this.vehicles.length >= 7) return;
+    const TYPES = [
+      'sedan','sedan','sedan','sedan','sedan',
+      'bus','truck','truck',
+      'ambulance','police','fire',
+      'taxi','taxi',
+      'bike','bike','bike',
+    ];
+    const type = TYPES[Math.floor(Math.random() * TYPES.length)];
+    this.vehicles.push(new Vehicle(this, type));
+  }
+}
+
+// ─────────────────────────────────────────────
+// VEHICLE SPECS
+// ─────────────────────────────────────────────
+const SPECS = {
+  sedan:     { w: 60, h: 28, spd: [90,  175] },
+  bus:       { w: 90, h: 38, spd: [58,  96]  },
+  truck:     { w: 82, h: 30, spd: [70,  120] },
+  ambulance: { w: 62, h: 30, spd: [150, 230] },
+  police:    { w: 60, h: 28, spd: [120, 210] },
+  fire:      { w: 88, h: 34, spd: [105, 175] },
+  taxi:      { w: 60, h: 28, spd: [115, 180] },
+  bike:      { w: 36, h: 24, spd: [150, 275] },
+};
+const SEDAN_COLORS = ['#FF6B6B','#FF8E53','#4FC3C3','#45B7D1','#66BB6A','#AB9FF2','#F06292','#FFB74D'];
+
+class Vehicle {
+  constructor(road, type) {
+    this.road  = road;
+    this.type  = type;
+    const s    = SPECS[type];
+    this.w     = s.w; this.h = s.h;
+    this.speed = s.spd[0] + Math.random() * (s.spd[1] - s.spd[0]);
+    this.t     = 0;
+    this.alive = true;
+    this.fadeIn  = 0;
+    this.fadeOut = 1;
+
+    if (type === 'sedan')       this.color = SEDAN_COLORS[Math.floor(Math.random() * SEDAN_COLORS.length)];
+    else if (type === 'truck')  this.color = Math.random() < 0.5 ? '#78909C' : '#EF6C00';
+    else if (type === 'bike')   this.color = Math.random() < 0.5 ? '#7B1FA2' : '#1565C0';
+    else                        this.color = null;
+  }
+
+  update(dt) {
+    this.t      += this.speed * dt / 1000;
+    this.fadeIn  = Math.min(1, this.fadeIn  + dt / 180);
+    if (this.t > this.road.total) {
+      this.fadeOut -= dt / 280;
+      if (this.fadeOut <= 0) this.alive = false;
+    }
+  }
+
+  draw() {
+    const pos = this.road.posAt(this.t);
+    if (!pos) return;
+    ctx.save();
+    ctx.globalAlpha = Math.min(this.fadeIn, this.fadeOut);
+    ctx.translate(pos.x, pos.y);
+    ctx.rotate(pos.angle);
+    drawVehicle(this.type, this.color);
+    ctx.restore();
+  }
+}
+
+// ─────────────────────────────────────────────
+// VEHICLE DRAWING  (centered at 0,0, facing →)
+// ─────────────────────────────────────────────
+function drawVehicle(type, color) {
+  switch (type) {
+    case 'sedan':     _sedan(color);   break;
+    case 'bus':       _bus();          break;
+    case 'truck':     _truck(color);   break;
+    case 'ambulance': _ambulance();    break;
+    case 'police':    _police();       break;
+    case 'fire':      _fire();         break;
+    case 'taxi':      _taxi();         break;
+    case 'bike':      _bike(color);    break;
+  }
+}
+
+/* ── SEDAN ─────────────────────────────────── */
+function _sedan(col) {
+  const bw = 30, bh = 11, rh = 13;
+
+  // body
+  ctx.fillStyle = col;
+  rr(-bw, -bh, bw*2, bh*2, 7); ctx.fill();
+  // roof
+  rr(-bw+11, -bh-rh, bw*2-20, rh+4, 7); ctx.fill();
+  // body highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  rr(-bw+2, -bh+2, bw*2-4, 5, 3); ctx.fill();
+  // rear window
+  ctx.fillStyle = '#B8DFF0';
+  rr(-bw+13, -bh-rh+4, 12, rh-2, 3); ctx.fill();
+  // front window
+  rr(bw-24, -bh-rh+4, 13, rh-2, 3); ctx.fill();
+  // headlight
+  ctx.fillStyle = '#FFFDE7';
+  rr(bw-5, -5, 4, 8, 2); ctx.fill();
+  ctx.fillStyle = '#FFCA28';
+  rr(bw-5, -2, 4, 4, 1); ctx.fill();
+  // taillight
+  ctx.fillStyle = '#EF5350';
+  rr(-bw, -4, 4, 7, 2); ctx.fill();
+  // wheels
+  wheel(-bw+13, bh-1, 9);
+  wheel( bw-13, bh-1, 9);
+}
+
+/* ── BUS ───────────────────────────────────── */
+function _bus() {
+  const bw=45, bh=17;
+
+  ctx.fillStyle = '#FFD740';
+  rr(-bw,-bh,bw*2,bh*2,9); ctx.fill();
+  // roof stripe
+  ctx.fillStyle = '#FFA000';
+  rr(-bw,-bh,bw*2,9,[9,9,0,0]); ctx.fill();
+  // front section
+  ctx.fillStyle = '#FFA000';
+  rr(bw-12,-bh,12,bh*2,[0,9,9,0]); ctx.fill();
+  // front window
+  ctx.fillStyle = '#B8DFF0';
+  rr(bw-11,-bh+5,9,bh*2-10,2); ctx.fill();
+  // side windows
+  ctx.fillStyle = '#B8DFF0';
+  for (let i=-2; i<=1; i++) {
+    rr(i*18-6, -bh+11, 13, bh-5, 2); ctx.fill();
+  }
+  // body highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  rr(-bw+2,-bh+2,bw*2-4,6,3); ctx.fill();
+  // headlight
+  ctx.fillStyle = '#FFFDE7';
+  rr(bw-5,-5,4,8,2); ctx.fill();
+  // taillight
+  ctx.fillStyle = '#EF5350';
+  rr(-bw,-5,4,10,2); ctx.fill();
+  wheels_pair(-bw+14, bw-14, bh, 11);
+}
+
+/* ── TRUCK ─────────────────────────────────── */
+function _truck(col) {
+  // cargo box
+  ctx.fillStyle = '#B0BEC5';
+  rr(-41,-13,58,26,5); ctx.fill();
+  // cargo top stripe
+  ctx.fillStyle = '#90A4AE';
+  rr(-41,-13,58,8,[5,5,0,0]); ctx.fill();
+  // cargo lines
+  ctx.strokeStyle = '#9EACB3'; ctx.lineWidth=1;
+  for (let x=-28; x<12; x+=14) {
+    ctx.beginPath(); ctx.moveTo(x,-13); ctx.lineTo(x,13); ctx.stroke();
+  }
+  // cab
+  ctx.fillStyle = col || '#78909C';
+  rr(16,-14,27,28,7); ctx.fill();
+  // cab highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  rr(17,-13,25,6,3); ctx.fill();
+  // windshield
+  ctx.fillStyle = '#B8DFF0';
+  rr(22,-12,16,13,3); ctx.fill();
+  // headlight
+  ctx.fillStyle = '#FFFDE7';
+  rr(41,-5,4,9,2); ctx.fill();
+  ctx.fillStyle = '#FFCA28';
+  rr(41,-2,4,4,1); ctx.fill();
+  // taillight
+  ctx.fillStyle = '#EF5350';
+  rr(-41,-4,4,8,2); ctx.fill();
+  // wheels
+  wheel(-28, 13, 9);
+  wheel(-10, 13, 9);
+  wheel( 28, 13, 9);
+}
+
+/* ── AMBULANCE ─────────────────────────────── */
+function _ambulance() {
+  const bw=31, bh=13;
+  // body
+  ctx.fillStyle = '#FAFAFA';
+  rr(-bw,-bh,bw*2,bh*2,7); ctx.fill();
+  // red cross
+  ctx.fillStyle = '#E53935';
+  rr(-6,-bh+4,12,bh*2-8,2); ctx.fill();
+  rr(-11,-bh+9,22,7,2); ctx.fill();
+  // stripe
+  ctx.fillStyle = 'rgba(229,57,53,0.18)';
+  rr(-bw,-3,bw*2,6,0); ctx.fill();
+  // siren bar
+  ctx.fillStyle = '#E53935';
+  rr(-12,-bh-9,24,8,4); ctx.fill();
+  ctx.fillStyle = '#FF5252';
+  ctx.beginPath(); ctx.arc(-5,-bh-5,3.5,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#448AFF';
+  ctx.beginPath(); ctx.arc( 5,-bh-5,3.5,0,Math.PI*2); ctx.fill();
+  // window
+  ctx.fillStyle = '#B8DFF0';
+  rr(bw-19,-bh+4,14,bh-4,3); ctx.fill();
+  // headlight
+  ctx.fillStyle = '#FFFDE7';
+  rr(bw-5,-5,4,8,2); ctx.fill();
+  // taillight
+  ctx.fillStyle = '#EF5350';
+  rr(-bw,-4,4,7,2); ctx.fill();
+  wheels_pair(-bw+12, bw-12, bh, 9);
+}
+
+/* ── POLICE ────────────────────────────────── */
+function _police() {
+  const bw=30, bh=11, rh=12;
+  // body lower (white)
+  ctx.fillStyle = '#ECEFF1';
+  rr(-bw,-bh,bw*2,bh*2,7); ctx.fill();
+  // body upper (dark)
+  ctx.fillStyle = '#263238';
+  rr(-bw,-bh,bw*2,bh,[7,7,0,0]); ctx.fill();
+  // roof
+  rr(-bw+10,-bh-rh,bw*2-19,rh+3,[5,5,0,0]); ctx.fill();
+  // light bar
+  ctx.fillStyle = '#1565C0';
+  rr(-bw+11,-bh-rh-7,15,6,3); ctx.fill();
+  ctx.fillStyle = '#B71C1C';
+  rr(bw-25,-bh-rh-7,14,6,3); ctx.fill();
+  // light glow dots
+  ctx.fillStyle = '#82B1FF';
+  ctx.beginPath(); ctx.arc(-bw+18,-bh-rh-4,2.5,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#FF5252';
+  ctx.beginPath(); ctx.arc(bw-18,-bh-rh-4,2.5,0,Math.PI*2); ctx.fill();
+  // windows
+  ctx.fillStyle = '#B8DFF0';
+  rr(bw-22,-bh-rh+3,12,rh-2,2); ctx.fill();
+  rr(-bw+10,-bh-rh+3,10,rh-2,2); ctx.fill();
+  // black/white stripe
+  ctx.fillStyle = '#263238';
+  for (let i=-3; i<=3; i+=2) { rr(i*6-3,-bh,6,bh,0); ctx.fill(); }
+  // headlight
+  ctx.fillStyle = '#FFFDE7';
+  rr(bw-5,-5,4,8,2); ctx.fill();
+  ctx.fillStyle = '#FFCA28';
+  rr(bw-5,-2,4,4,1); ctx.fill();
+  // taillight
+  ctx.fillStyle = '#EF5350';
+  rr(-bw,-4,4,7,2); ctx.fill();
+  wheels_pair(-bw+13, bw-13, bh, 9);
+}
+
+/* ── FIRE TRUCK ────────────────────────────── */
+function _fire() {
+  const bw=44, bh=15;
+  // body
+  ctx.fillStyle = '#E53935';
+  rr(-bw,-bh,bw*2,bh*2,8); ctx.fill();
+  // cab section
+  ctx.fillStyle = '#C62828';
+  rr(bw-30,-bh,30,bh*2,[0,8,8,0]); ctx.fill();
+  // cab highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  rr(bw-29,-bh+2,28,6,3); ctx.fill();
+  // ladder rack
+  ctx.fillStyle = '#E0E0E0';
+  rr(-bw+4,-bh-11,bw*2-9,9,3); ctx.fill();
+  // ladder rungs
+  ctx.fillStyle = '#BDBDBD';
+  for (let x=-bw+10; x<bw-7; x+=13) {
+    rr(x,-bh-10,5,7,1); ctx.fill();
+  }
+  // equipment panel
+  ctx.fillStyle = '#B71C1C';
+  rr(-bw+4,-8,18,14,3); ctx.fill();
+  ctx.fillStyle = '#EF9A9A';
+  rr(-bw+6,-6,14,10,2); ctx.fill();
+  // windshield
+  ctx.fillStyle = '#B8DFF0';
+  rr(bw-27,-bh+5,16,bh-4,3); ctx.fill();
+  // siren
+  ctx.fillStyle = '#F57F17';
+  rr(bw-28,-bh-11,18,9,4); ctx.fill();
+  ctx.fillStyle = '#FFD740';
+  ctx.beginPath(); ctx.arc(bw-20,-bh-7,3,0,Math.PI*2); ctx.fill();
+  // headlight
+  ctx.fillStyle = '#FFFDE7';
+  rr(bw-5,-7,4,12,2); ctx.fill();
+  ctx.fillStyle = '#FFCA28';
+  rr(bw-5,-3,4,5,1); ctx.fill();
+  // taillight
+  ctx.fillStyle = '#EF5350';
+  rr(-bw,-5,4,10,2); ctx.fill();
+  // wheels
+  wheel(-bw+14, bh, 10);
+  wheel( bw-18, bh, 10);
+  wheel( bw- 4, bh, 10);
+}
+
+/* ── TAXI ──────────────────────────────────── */
+function _taxi() {
+  const bw=30, bh=11, rh=13;
+  ctx.fillStyle = '#FFD600';
+  rr(-bw,-bh,bw*2,bh*2,7); ctx.fill();
+  rr(-bw+11,-bh-rh,bw*2-20,rh+4,7); ctx.fill();
+  // highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  rr(-bw+2,-bh+2,bw*2-4,5,3); ctx.fill();
+  // sign
+  ctx.fillStyle = '#212121';
+  rr(-11,-bh-rh-7,22,9,4); ctx.fill();
+  ctx.fillStyle = '#FFD600';
+  ctx.font = 'bold 7px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('TAXI', 0, -bh-rh-3);
+  // checker stripe
+  ctx.fillStyle = '#212121';
+  for (let i=-3; i<=3; i++) {
+    if (Math.abs(i)%2===0) { rr(i*8-4, bh-6, 8, 6, 0); ctx.fill(); }
+  }
+  // windows
+  ctx.fillStyle = '#B8DFF0';
+  rr(bw-22,-bh-rh+4,13,rh-2,3); ctx.fill();
+  rr(-bw+12,-bh-rh+4,11,rh-2,3); ctx.fill();
+  // headlight
+  ctx.fillStyle = '#FFFDE7';
+  rr(bw-5,-5,4,8,2); ctx.fill();
+  ctx.fillStyle = '#FFCA28';
+  rr(bw-5,-2,4,4,1); ctx.fill();
+  // taillight
+  ctx.fillStyle = '#EF5350';
+  rr(-bw,-4,4,7,2); ctx.fill();
+  wheels_pair(-bw+13, bw-13, bh, 9);
+}
+
+/* ── BIKE ──────────────────────────────────── */
+function _bike(col) {
+  // wheels
+  wheel(-12, 9, 10);
+  wheel( 12, 9, 10);
+  // frame
+  ctx.strokeStyle = col; ctx.lineWidth=4; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(-12,9); ctx.lineTo(2,-2); ctx.lineTo(12,9); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(2,-2); ctx.lineTo(3,-11); ctx.stroke();
+  // handlebar
+  ctx.beginPath(); ctx.moveTo(8,-11); ctx.lineTo(17,-8); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-2,-11); ctx.lineTo(-10,-8); ctx.stroke();
+  // rider body
+  ctx.fillStyle = col;
+  rr(-4,-20,12,15,4); ctx.fill();
+  // helmet
+  ctx.fillStyle = '#212121';
+  ctx.beginPath(); ctx.arc(3,-20,9,0,Math.PI*2); ctx.fill();
+  // visor
+  ctx.fillStyle = '#546E7A';
+  ctx.beginPath(); ctx.arc(3,-20,6,-.6,.6); ctx.fill();
+  // exhaust puff (tiny circle)
+  ctx.fillStyle = 'rgba(180,180,180,0.5)';
+  ctx.beginPath(); ctx.arc(-18,5,4,0,Math.PI*2); ctx.fill();
+}
+
+/* ── SHARED HELPER ─────────────────────────── */
+function wheels_pair(x1, x2, bh, r) {
+  wheel(x1, bh-1, r);
+  wheel(x2, bh-1, r);
+}
+
+// ─────────────────────────────────────────────
+// SPARKLE (spawn effect)
+// ─────────────────────────────────────────────
+const sparkles = [];
+function addSparkle(x, y) {
+  for (let i = 0; i < 6; i++) {
+    const a = Math.random() * Math.PI * 2;
+    sparkles.push({
+      x, y,
+      vx: Math.cos(a) * (1 + Math.random() * 2.5),
+      vy: Math.sin(a) * (1 + Math.random() * 2.5),
+      life: 1, r: 3 + Math.random() * 4,
+      col: ['#FFD740','#FF6B6B','#4FC3F7','#A5D6A7'][Math.floor(Math.random()*4)]
+    });
+  }
+}
+function updateSparkles(dt) {
+  for (const s of sparkles) {
+    s.x += s.vx; s.y += s.vy;
+    s.life -= dt / 500;
+  }
+  sparkles.splice(0, sparkles.filter(s=>s.life<=0).length);
+  // keep only alive
+  sparkles.length = sparkles.filter(s=>s.life>0).length;
+}
+function drawSparkles() {
+  for (const s of sparkles) {
+    if (s.life <= 0) continue;
+    ctx.globalAlpha = s.life;
+    ctx.fillStyle = s.col;
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r * s.life, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ─────────────────────────────────────────────
+// INPUT
+// ─────────────────────────────────────────────
+function onStart(x, y) {
+  activeRoad = new Road();
+  activeRoad.push(x, y);
+  roads.push(activeRoad);
+  isDrawing = true;
+  if (hintShown) { hintShown = false; hint.style.opacity = '0'; }
+  // limit road count
+  while (roads.length > 10) {
+    const old = roads.shift();
+    old.vehicles = [];
+  }
+}
+function onMove(x, y) {
+  if (!isDrawing || !activeRoad) return;
+  activeRoad.push(x, y);
+}
+function onEnd() {
+  isDrawing = false;
+  if (activeRoad) {
+    activeRoad.spawnT = 400;
+    const p = activeRoad.pts[0];
+    if (p) addSparkle(p.x, p.y);
+  }
+  activeRoad = null;
+}
+
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  onStart(t.clientX, t.clientY);
+}, { passive: false });
+
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  onMove(t.clientX, t.clientY);
+}, { passive: false });
+
+canvas.addEventListener('touchend',   e => { e.preventDefault(); onEnd(); }, { passive: false });
+canvas.addEventListener('touchcancel',e => { e.preventDefault(); onEnd(); }, { passive: false });
+
+canvas.addEventListener('mousedown', e => onStart(e.clientX, e.clientY));
+canvas.addEventListener('mousemove', e => onMove(e.clientX, e.clientY));
+canvas.addEventListener('mouseup',   onEnd);
+
+// ─────────────────────────────────────────────
+// MAIN LOOP
+// ─────────────────────────────────────────────
+let lastTime = null;
+
+function loop(now) {
+  const dt = lastTime === null ? 0 : Math.min(now - lastTime, 50);
+  lastTime = now;
+
+  ctx.clearRect(0, 0, W, H);
+
+  drawBackground();
+
+  // draw roads
+  for (const road of roads) road.draw();
+
+  // update + draw vehicles
+  for (const road of roads) road.update(dt);
+  for (const road of roads) {
+    for (const v of road.vehicles) v.draw();
+  }
+
+  updateSparkles(dt);
+  drawSparkles();
+
+  requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(t => { lastTime = t; loop(t); });
+</script>
+</body>
+</html>
